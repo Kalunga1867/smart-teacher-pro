@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Teacher Pro</title>
+<style>
+:root{--bg:#f3f6f4;--card:#fff;--ink:#14241e;--soft:#52665d;--line:#c9d5ce;--board:#1f5c46;--on:#fff;--chalk:#f2c94c;--bad:#a12622;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#101a16;--card:#18251f;--ink:#e8f0ec;--soft:#a3b8ae;--line:#34483f;--board:#2f7a5e;--bad:#ff9b94;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+header{background:var(--board);color:var(--on);padding:20px;border-bottom:6px solid var(--chalk)}
+header h1{margin:0;font:700 26px Georgia,serif}
+main{max-width:440px;margin:0 auto;padding:20px}
+h2{font:700 20px Georgia,serif;margin:0 0 12px}
+label{display:block;margin:12px 0 4px;color:var(--soft)}
+input,button{font:inherit;width:100%;padding:12px;border-radius:6px}
+input{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+button{margin-top:16px;background:var(--board);color:var(--on);border:0;font-weight:600}
+button.plain{background:none;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.6}
+:focus-visible{outline:3px solid var(--chalk);outline-offset:1px}
+.tabs{display:flex;gap:8px}.tabs button{margin:0 0 8px}
+#msg{color:var(--bad);min-height:24px;margin:12px 0}
+ul{list-style:none;padding:0;margin:24px 0}
+li{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px;margin-bottom:8px}
+li strong{display:block}li span{color:var(--soft)}
+</style>
+</head>
+<body>
+<header><h1>Smart Teacher Pro</h1></header>
+<main>
+<p id="msg" role="status">Loading…</p>
+<div id="view"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const view = document.getElementById('view');
+const msg = document.getElementById('msg');
+const say = t => msg.textContent = t || '';
+let db, role = 'student', mode = 'login';
+
+const field = (id, label, type = 'text') =>
+  `<label for="${id}">${label}</label><input id="${id}" type="${type}" required ${type === 'password' ? 'minlength="6"' : ''}>`;
+const val = id => (document.getElementById(id)?.value || '').trim();
+const studentEmail = id => id.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '@students.smartteacher.app';
+const check = r => { if (r.error) throw r.error; return r.data; };
+
+function onSubmit(fn) {
+  const form = view.querySelector('form');
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const b = form.querySelector('button');
+    b.disabled = true; say('');
+    try { await fn(); } catch (err) { say(err.message); }
+    b.disabled = false;
+  };
+}
+
+function authScreen() {
+  const s = role === 'student', up = mode === 'signup';
+  view.innerHTML = `
+  <div class="tabs">
+    <button type="button" data-r="student" class="${s ? '' : 'plain'}">Student</button>
+    <button type="button" data-r="lecturer" class="${s ? 'plain' : ''}">Lecturer</button>
+  </div>
+  <form>
+    <h2>${up ? 'Create account' : 'Log in'}</h2>
+    ${up ? field('name', 'Full name') : ''}
+    ${s ? field('sid', 'Student ID') : field('email', 'Email', 'email')}
+    ${field('pass', 'Password (at least 6 characters)', 'password')}
+    ${up && !s ? field('invite', 'Invitation code') : ''}
+    <button>${up ? 'Create account' : 'Log in'}</button>
+  </form>
+  <button type="button" class="plain" id="swap">${up ? 'I already have an account' : 'Create a new account'}</button>`;
+  view.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { role = b.dataset.r; say(''); authScreen(); });
+  document.getElementById('swap').onclick = () => { mode = up ? 'login' : 'signup'; say(''); authScreen(); };
+  onSubmit(async () => {
+    const email = s ? studentEmail(val('sid')) : val('email');
+    const password = document.getElementById('pass').value;
+    if (!up) { check(await db.auth.signInWithPassword({ email, password })); return home(); }
+    const profile = { p_role: role, p_full_name: val('name'), p_student_id: val('sid') || null, p_invite_code: val('invite') || null };
+    const data = check(await db.auth.signUp({ email, password, options: { data: profile } }));
+    if (!data.session) throw new Error('Account created, but email confirmation is still on in Supabase. Turn it off, then try again.');
+    const r = await db.rpc('complete_profile', profile);
+    await home();
+    if (r.error) say(r.error.message);
+  });
+}
+
+// Shown if an account exists but its details were not saved, e.g. a wrong invitation code
+function finishScreen(user) {
+  const p = user.user_metadata || {};
+  const s = p.p_role !== 'lecturer';
+  view.innerHTML = `<form><h2>Finish your account</h2>
+    ${field('name', 'Full name')}${s ? field('sid', 'Student ID') : field('invite', 'Invitation code')}
+    <button>Save details</button></form>
+    <button type="button" class="plain" id="out">Log out</button>`;
+  document.getElementById('name').value = p.p_full_name || '';
+  if (s) document.getElementById('sid').value = p.p_student_id || '';
+  document.getElementById('out').onclick = logout;
+  onSubmit(async () => {
+    check(await db.rpc('complete_profile', { p_role: s ? 'student' : 'lecturer', p_full_name: val('name'), p_student_id: val('sid') || null, p_invite_code: val('invite') || null }));
+    await home();
+  });
+}
+
+async function logout() { await db.auth.signOut(); say(''); authScreen(); }
+
+async function home() {
+  const { data: { session } } = await db.auth.getSession();
+  say('');
+  if (!session) return authScreen();
+  const me = check(await db.from('profiles').select('*').eq('id', session.user.id).maybeSingle());
+  if (!me) return finishScreen(session.user);
+  const lect = me.role === 'lecturer';
+  const classes = check(await db.from('classes').select('name, code, enrolments(count)').order('created_at'));
+  view.innerHTML = `<h2></h2>
+    <form>${lect ? field('new', 'New class name') : field('new', 'Class code')}
+    <button>${lect ? 'Create class' : 'Join class'}</button></form>
+    <ul></ul><button type="button" class="plain" id="out">Log out</button>`;
+  view.querySelector('h2').textContent = 'Welcome, ' + me.full_name;
+  const list = view.querySelector('ul');
+  if (!classes.length) list.textContent = lect ? 'No classes yet. Create your first one above.' : 'No classes yet. Ask your lecturer for the class code.';
+  classes.forEach(c => {
+    const li = document.createElement('li');
+    const a = document.createElement('strong'), b = document.createElement('span');
+    a.textContent = c.name;
+    b.textContent = lect ? `Class code: ${c.code}. Students: ${c.enrolments[0]?.count ?? 0}` : 'Joined';
+    li.append(a, b); list.append(li);
+  });
+  document.getElementById('out').onclick = logout;
+  onSubmit(async () => {
+    check(lect ? await db.from('classes').insert({ name: val('new') }) : await db.rpc('join_class', { p_code: val('new') }));
+    await home();
+  });
+}
+
+(async () => {
+  try {
+    db = supabase.createClient('https://whkbnucfesiqydobbrrm.supabase.co', 'sb_publishable_WBydI_HpWnUmAya0xLhPzQ_oHwuFhvK');
+    await home();
+  } catch (e) {
+    say('Could not connect. Check your internet and reload the page.');
+  }
+})();
+</script>
+</body>
+</html>

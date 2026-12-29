@@ -227,13 +227,13 @@ async function home() {
 
 async function classes() {
   const lect = me.role === 'lecturer';
-  const list = check(await db.from('classes').select('id, name, code, enrolments(count)').order('created_at'));
-  view.innerHTML = `<h2>Classes</h2><form>${field('new', lect ? 'New class name' : 'Class code')}<button>${lect ? 'Create class' : 'Join class'}</button></form><ul></ul>`;
+  const list = check(await db.from('classes').select('id, name, subject, code, enrolments(count)').order('created_at'));
+  view.innerHTML = `<h2>Classes</h2><form>${field('new', lect ? 'New class name' : 'Class code')}${lect ? field('subject', 'Subject or course') : ''}<button>${lect ? 'Create class' : 'Join class'}</button></form><ul></ul>`;
   const ul = view.querySelector('ul');
   if (!list.length) ul.textContent = lect ? 'No classes yet.' : 'No classes yet. Ask your lecturer for the class code.';
-  list.forEach(c => ul.append(row(c.name, lect ? `Class code: ${c.code}. Students: ${c.enrolments[0]?.count ?? 0}` : 'Joined', btn('Open', () => classScreen(c, lect)))));
+  list.forEach(c => ul.append(row(c.subject ? `${c.name}: ${c.subject}` : c.name, lect ? `Class code: ${c.code}. Students: ${c.enrolments[0]?.count ?? 0}` : 'Joined', btn('Open', () => classScreen(c, lect)))));
   onSubmit(async () => {
-    check(lect ? await db.from('classes').insert({ name: val('new') }) : await db.rpc('join_class', { p_code: val('new') }));
+    check(lect ? await db.from('classes').insert({ name: val('new'), subject: val('subject') }) : await db.rpc('join_class', { p_code: val('new') }));
     await classes();
   });
 }
@@ -273,6 +273,70 @@ function row(title, info, ...buttons) {
   li.append(...buttons); return li;
 }
 
+const roster = async c => check(await db.from('enrolments').select('student_id, profiles(full_name, student_id, email, programme, class_group)').eq('class_id', c.id))
+  .sort((a, b) => a.profiles.full_name.localeCompare(b.profiles.full_name));
+// Late counts as attended; excused days are left out
+function rate(days) {
+  const count = k => days.filter(d => d.status === k).length;
+  const p = count('present'), l = count('late'), ab = count('absent'), ex = count('excused'), n = p + l + ab;
+  return { p, l, ab, ex, pc: n ? Math.round((p + l) * 100 / n) : null };
+}
+const summary = r => `${r.pc === null ? 'No record' : r.pc + '%'}. Present ${r.p}, late ${r.l}, absent ${r.ab}, excused ${r.ex}`;
+
+async function register(c, day = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lusaka' })) {
+  const list = await roster(c);
+  const saved = check(await db.from('attendance').select('*').eq('class_id', c.id).eq('day', day));
+  view.innerHTML = `<h2>Register: ${h(c.name)}</h2><label for="day">Date</label><input id="day" type="date" value="${day}">` + (list.length ? '<form>' + list.map((e, i) => {
+    const old = saved.find(x => x.student_id === e.student_id);
+    return `<label for="s${i}"><b>${h(e.profiles.full_name)}</b> (${h(e.profiles.student_id)})</label><select id="s${i}"><option value="">Not marked</option>` +
+      ['present', 'absent', 'late', 'excused'].map(k => `<option value="${k}" ${old?.status === k ? 'selected' : ''}>${k[0].toUpperCase() + k.slice(1)}</option>`).join('') +
+      `</select><input id="r${i}" aria-label="Reason" placeholder="Reason, if absent or excused" value="${h(old?.reason)}">`;
+  }).join('') + '<button>Save register</button></form>' : '<p>No students have joined this class.</p>');
+  document.getElementById('day').onchange = e => { if (e.target.value) register(c, e.target.value).catch(x => say(x.message)); };
+  view.append(btn('Back', () => classScreen(c, true)));
+  if (list.length) onSubmit(async () => {
+    const marks = list.map((e, i) => ({ class_id: c.id, student_id: e.student_id, day, status: val('s' + i), reason: val('r' + i) || null })).filter(m => m.status);
+    if (!marks.length) throw new Error('Mark at least one student.');
+    check(await db.from('attendance').upsert(marks));
+    say('Register saved.'); scrollTo(0, 0);
+  });
+}
+
+// Spreadsheet file that opens in Excel. A leading quote stops typed text running as a formula.
+function download(name, rows) {
+  const cell = v => { let t = String(v ?? ''); if (/^[=+\-@]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+  a.download = name; document.body.append(a); a.click(); a.remove();
+}
+
+async function students(c) {
+  const list = await roster(c);
+  const days = check(await db.from('attendance').select('*').eq('class_id', c.id));
+  view.innerHTML = `<h2>Students: ${h(c.name)}</h2><input id="find" placeholder="Search name or Student ID" aria-label="Search"><ul></ul>`;
+  const ul = view.querySelector('ul');
+  const data = list.map(e => ({ ...e.profiles, id: e.student_id, r: rate(days.filter(d => d.student_id === e.student_id)) }));
+  const show = () => {
+    const q = val('find').toLowerCase();
+    ul.replaceChildren(...data.filter(d => `${d.full_name} ${d.student_id}`.toLowerCase().includes(q)).map(d =>
+      row(`${d.full_name} (${d.student_id})`, `${[d.programme, d.class_group, d.email].filter(Boolean).join(', ')}. Attendance: ${summary(d.r)}`,
+        btn('Remove from class', async () => {
+          if (!await ask(`Remove ${d.full_name}? Their attendance in this class is erased.`, 'Remove')) return;
+          check(await db.from('enrolments').delete().eq('class_id', c.id).eq('student_id', d.id)); await students(c);
+        }))));
+  };
+  document.getElementById('find').oninput = show; show();
+  view.append(btn('Download list for Excel', () => download('students.csv', [['Name', 'Student ID', 'Email', 'Programme', 'Group', 'Present', 'Late', 'Absent', 'Excused', 'Attendance %'],
+    ...data.map(d => [d.full_name, d.student_id, d.email, d.programme, d.class_group, d.r.p, d.r.l, d.r.ab, d.r.ex, d.r.pc])]), false), btn('Back', () => classScreen(c, true)));
+}
+
+async function myAttendance(c) {
+  const days = check(await db.from('attendance').select('*').eq('class_id', c.id).eq('student_id', me.id).order('day', { ascending: false }));
+  view.innerHTML = `<h2>My attendance</h2><p>${summary(rate(days))}</p><ul></ul>`;
+  view.querySelector('ul').append(...days.map(d => row(d.day, [d.status, d.reason].filter(Boolean).join(': '))));
+  view.append(btn('Back', () => classScreen(c, false)));
+}
+
 async function classScreen(c, lect) {
   const items = check(await db.from('assessments').select('*, questions(count)').eq('class_id', c.id).order('created_at'));
   view.innerHTML = `<h2>${h(c.name)}</h2>` + (lect ? `<form>
@@ -287,6 +351,8 @@ async function classScreen(c, lect) {
     list.append(row(a.title, `${info}. ${a.published ? 'Published' : 'Draft'}`,
       a.published ? btn('Mark and release', () => marking(c, a)) : btn('Add questions and publish', () => editor(c, a))));
   });
+  if (lect) view.append(btn('Attendance register', () => register(c)), btn('Students and attendance report', () => students(c)));
+  else view.append(btn('My attendance', () => myAttendance(c)));
   view.append(btn('Back', home));
   if (lect) onSubmit(async () => {
     check(await db.from('assessments').insert({ class_id: c.id, kind: val('kind'), title: val('title'), duration_minutes: +val('mins'), instructions: val('notes') || null, shuffle: !!val('shuf'), opens_at: lusaka(val('opens')), closes_at: lusaka(val('closes')) }));

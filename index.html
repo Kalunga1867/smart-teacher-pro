@@ -67,7 +67,6 @@ let db, role = 'student', mode = 'login';
 const field = (id, label, type = 'text') =>
   `<label for="${id}">${label}</label><input id="${id}" type="${type}" required ${type === 'password' ? 'minlength="6"' : ''}>`;
 const val = id => (document.getElementById(id)?.value || '').trim();
-const studentEmail = id => id.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '@students.smartteacher.app';
 const check = r => { if (r.error) throw r.error; return r.data; };
 
 function onSubmit(fn) {
@@ -81,32 +80,38 @@ function onSubmit(fn) {
   };
 }
 
+const extra = {
+  student: [['student_id', 'Student ID'], ['programme', 'Programme or course'], ['class_group', 'Class or academic group']],
+  lecturer: [['staff_id', 'Lecturer ID'], ['department', 'Department'], ['subjects', 'Subjects or courses taught']]
+};
+const fields = list => list.map(([k, t]) => field(k, t)).join('');
+const read = list => Object.fromEntries(list.map(([k]) => [k, val(k)]));
+const pw = id => document.getElementById(id).value;
+
 function authScreen() {
   const s = role === 'student', up = mode === 'signup';
-  view.innerHTML = `
-  <div class="tabs">
-    <button type="button" data-r="student" class="${s ? '' : 'plain'}">Student</button>
-    <button type="button" data-r="lecturer" class="${s ? 'plain' : ''}">Lecturer</button>
-  </div>
-  <form>
-    <h2>${up ? 'Create account' : 'Log in'}</h2>
-    ${up ? field('name', 'Full name') : ''}
-    ${s ? field('sid', 'Student ID') : field('email', 'Email', 'email')}
+  view.innerHTML = `<h2>${s ? 'Student' : 'Lecturer'} ${up ? 'registration' : 'sign in'}</h2><form>
+    ${up ? field('full_name', 'Full name') + fields(extra[role]) : ''}
+    ${field('email', 'Email address', 'email')}
     ${field('pass', 'Password (at least 6 characters)', 'password')}
+    ${up ? field('pass2', 'Confirm password', 'password') : ''}
     ${up && !s ? field('invite', 'Invitation code') : ''}
-    <button>${up ? 'Create account' : 'Log in'}</button>
-  </form>
-  <button type="button" class="plain" id="swap">${up ? 'I already have an account' : 'Create a new account'}</button>`;
-  view.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { role = b.dataset.r; say(''); authScreen(); });
-  document.getElementById('swap').onclick = () => { mode = up ? 'login' : 'signup'; say(''); authScreen(); };
+    <button>${up ? 'Create account' : 'Log in'}</button></form>`;
+  view.append(btn(up ? 'I already have an account' : 'Create a new account', () => { mode = up ? 'login' : 'signup'; authScreen(); }));
+  if (!up) view.append(btn('Forgot password', async () => {
+    if (!val('email')) throw new Error('Type your email address first.');
+    const { error } = await db.auth.resetPasswordForEmail(val('email'), { redirectTo: location.origin + location.pathname });
+    say(error ? error.message : 'If that account exists, a reset email has been requested. Email is not fully set up yet, so it may not arrive.');
+  }));
+  view.append(btn('Back', landing));
   onSubmit(async () => {
-    const email = s ? studentEmail(val('sid')) : val('email');
-    const password = document.getElementById('pass').value;
+    const email = val('email'), password = pw('pass');
     if (!up) { check(await db.auth.signInWithPassword({ email, password })); return home(); }
-    const profile = { p_role: role, p_full_name: val('name'), p_student_id: val('sid') || null, p_invite_code: val('invite') || null };
+    if (password !== pw('pass2')) throw new Error('The two passwords do not match.');
+    const profile = { role, full_name: val('full_name'), invite: s ? null : val('invite'), ...read(extra[role]) };
     const data = check(await db.auth.signUp({ email, password, options: { data: profile } }));
-    if (!data.session) throw new Error('Account created, but email confirmation is still on in Supabase. Turn it off, then try again.');
-    const r = await db.rpc('complete_profile', profile);
+    if (!data.session) throw new Error('Check your email to confirm your account, then log in.');
+    const r = await db.rpc('complete_profile', { p: profile });
     await home();
     if (r.error) say(r.error.message);
   });
@@ -114,18 +119,39 @@ function authScreen() {
 
 // Shown if an account exists but its details were not saved, e.g. a wrong invitation code
 function finishScreen(user) {
-  const p = user.user_metadata || {};
-  const s = p.p_role !== 'lecturer';
-  view.innerHTML = `<form><h2>Finish your account</h2>
-    ${field('name', 'Full name')}${s ? field('sid', 'Student ID') : field('invite', 'Invitation code')}
-    <button>Save details</button></form>
-    <button type="button" class="plain" id="out">Log out</button>`;
-  document.getElementById('name').value = p.p_full_name || '';
-  if (s) document.getElementById('sid').value = p.p_student_id || '';
-  document.getElementById('out').onclick = logout;
+  document.body.className = ''; chrome(false);
+  const old = user.user_metadata || {};
+  const r = (old.role || old.p_role) === 'lecturer' ? 'lecturer' : 'student';
+  const list = [['full_name', 'Full name'], ...extra[r], ...(r === 'lecturer' ? [['invite', 'Invitation code']] : [])];
+  view.innerHTML = `<h2>Finish your account</h2><form>${fields(list)}<button>Save details</button></form>`;
+  list.forEach(([k]) => { if (k !== 'invite') document.getElementById(k).value = old[k] || ''; });
+  view.append(btn('Log out', logout));
   onSubmit(async () => {
-    check(await db.rpc('complete_profile', { p_role: s ? 'student' : 'lecturer', p_full_name: val('name'), p_student_id: val('sid') || null, p_invite_code: val('invite') || null }));
+    check(await db.rpc('complete_profile', { p: { role: r, ...read(list) } }));
     await home();
+  });
+}
+
+function profileScreen() {
+  const list = [['full_name', 'Full name'], ...extra[me.role].filter(([k]) => !k.endsWith('_id'))];
+  view.innerHTML = `<h2>My profile</h2><ul></ul><form>${fields(list)}<button>Save profile</button></form>`;
+  view.querySelector('ul').append(row(me.role === 'student' ? 'Student ID' : 'Lecturer ID', (me.role === 'student' ? me.student_id : me.staff_id) || 'Not set'), row('Email', me.email || 'Not set'));
+  list.forEach(([k]) => { const e = document.getElementById(k); e.value = me[k] || ''; e.required = k === 'full_name'; });
+  view.append(btn('Change password', () => passwordScreen()), btn('Back', more));
+  onSubmit(async () => {
+    check(await db.rpc('update_profile', { p: read(list) }));
+    await home(); say('Profile saved.');
+  });
+}
+
+function passwordScreen() {
+  document.body.className = ''; chrome(false);
+  view.innerHTML = `<h2>New password</h2><form>${field('pass', 'New password', 'password')}${field('pass2', 'Confirm password', 'password')}<button>Save password</button></form>`;
+  view.append(btn('Cancel', home));
+  onSubmit(async () => {
+    if (pw('pass') !== pw('pass2')) throw new Error('The two passwords do not match.');
+    check(await db.auth.updateUser({ password: pw('pass') }));
+    await home(); say('Password changed.');
   });
 }
 
@@ -155,19 +181,19 @@ function landing() {
     <h1 class="big">One academic workspace for lecturers and students.</h1>
     <p>Classes, assignments, timed examinations and results, kept together.</p>
     <button class="pick first" data-r="lecturer">${icon('cap')}<div>Lecturer sign in<small>Email and password. Invitation code to register</small></div></button>
-    <button class="pick" data-r="student">${icon('people')}<div>Student sign in<small>Student ID and password</small></div></button><br>
+    <button class="pick" data-r="student">${icon('people')}<div>Student sign in<small>Email and password</small></div></button><br>
     ${feature('people', 'Digital class register', 'Join with a class code')}
     ${feature('work', 'Assignments and questions', 'Multiple choice, true or false, one word, essay')}
     ${feature('exam', 'Timed examinations', 'Countdown and automatic marking')}
     ${feature('book', 'Results and reports', 'Marks, feedback and scores')}`;
   view.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
-    role = b.dataset.r; mode = 'login'; document.body.className = ''; document.getElementById('who').textContent = ''; authScreen(); view.append(btn('Back', landing));
+    role = b.dataset.r; mode = 'login'; document.body.className = ''; document.getElementById('who').textContent = ''; authScreen();
   });
 }
 
 function bar() {
   const nav = document.querySelector('nav'); nav.innerHTML = ''; chrome(true);
-  [['home', 'Home', home], ['people', 'Classes', classes], ['work', 'Work', () => workList(['assignment'], 'Assignments')], ['exam', 'Exams', () => workList(['exam', 'quiz'], 'Exams and quizzes')], ['more', 'More', more]]
+  [['home', 'Home', home], ['people', 'Classes', classes], ['work', 'Work', () => workList(['assignment'], 'Assignments')], ['exam', 'Exams', () => workList(['exam', 'test', 'quiz'], 'Exams and quizzes')], ['more', 'More', more]]
     .forEach(([i, t, fn]) => { const b = btn('', fn); b.className = ''; b.innerHTML = icon(i) + t; nav.append(b); });
 }
 
@@ -185,17 +211,17 @@ async function home() {
   const work = check(await db.from('assessments').select('*, classes(id, name, code)').order('created_at', { ascending: false }));
   const students = new Set(cl.flatMap(c => c.enrolments.map(e => e.student_id))).size;
   const toMark = lect ? new Set(check(await db.from('answers').select('attempt_id').is('marks_awarded', null)).map(x => x.attempt_id)).size : 0;
-  view.innerHTML = `<div class="hero">${lect ? 'Lecturer' : 'Student'} workspace<h2>Welcome, ${h(me.full_name)}</h2><p>${cl.length} classes${lect ? `, ${students} enrolled students` : ''}</p></div>
+  view.innerHTML = `<div class="hero">${lect ? 'Lecturer' : 'Student'} workspace<h2>Welcome, ${h(me.full_name)}</h2><p>${lect ? `${cl.length} classes, ${students} enrolled students` : h([me.student_id, me.programme].filter(Boolean).join(', '))}</p></div>
     <div class="stats"><div>${lect ? 'Students' : 'Classes'}<b>${lect ? students : cl.length}</b></div><div>${lect ? 'To mark' : 'Waiting for you'}<b>${lect ? toMark : work.length}</b></div></div>
     <div class="tiles"></div><h3>Exams and assignments</h3><ul></ul>`;
   view.querySelector('.hero').append(btn(lect ? '+ New class' : '+ Join class', classes));
   const soon = () => say('Planner is not built yet.');
-  [['people', 'Classes', classes], ['work', 'Assignments', () => workList(['assignment'], 'Assignments')], ['exam', 'Examinations', () => workList(['exam', 'quiz'], 'Exams and quizzes')],
+  [['people', 'Classes', classes], ['work', 'Assignments', () => workList(['assignment'], 'Assignments')], ['exam', 'Examinations', () => workList(['exam', 'test', 'quiz'], 'Exams and quizzes')],
    ['book', lect ? 'Question bank' : 'Results', lect ? bank : results], ['plan', 'Planner', () => { soon(); scrollTo(0, 0); }], ['cap', 'Reports', lect ? reports : results]]
     .forEach(([i, t, fn]) => { const b = btn('', fn); b.innerHTML = icon(i) + t; view.querySelector('.tiles').append(b); });
   const ul = view.querySelector('ul');
   if (!work.length) ul.textContent = 'Nothing yet.';
-  work.slice(0, 3).forEach(a => ul.append(row(a.title, `${a.classes.name}, ${a.kind}`, btn('Open', () => classScreen(a.classes, lect)))));
+  work.slice(0, 3).forEach(a => ul.append(row(a.title, `${a.classes.name}, ${a.kind}`, btn('Open', () => lect ? classScreen(a.classes, lect) : intro(a)))));
   bar();
 }
 
@@ -219,7 +245,7 @@ function page(title, empty, rows) {
 }
 async function workList(kinds, title) {
   const list = check(await db.from('assessments').select('*, classes(id, name, code)').in('kind', kinds));
-  page(title, 'Nothing here yet. Open a class to add work.', list.map(a => row(a.title, a.classes.name, btn('Open', () => classScreen(a.classes, me.role === 'lecturer')))));
+  page(title, 'Nothing here yet. Open a class to add work.', list.map(a => row(a.title, a.classes.name, btn('Open', () => me.role === 'lecturer' ? classScreen(a.classes, true) : intro(a)))));
 }
 async function bank() {
   const list = check(await db.from('questions').select('prompt, marks, assessments(title)'));
@@ -231,7 +257,7 @@ async function reports() {
 }
 function more() {
   view.innerHTML = '<h2>More</h2>';
-  view.append(btn('Log out', logout));
+  view.append(btn('My profile', profileScreen), btn('Log out', logout));
 }
 
 const h = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -250,20 +276,20 @@ function row(title, info, ...buttons) {
 async function classScreen(c, lect) {
   const items = check(await db.from('assessments').select('*, questions(count)').eq('class_id', c.id).order('created_at'));
   view.innerHTML = `<h2>${h(c.name)}</h2>` + (lect ? `<form>
-    <label for="kind">Type</label><select id="kind"><option value="exam">Exam</option><option value="quiz">Quiz</option><option value="assignment">Assignment</option></select>
-    ${field('title', 'Title')}${field('mins', 'Time allowed in minutes', 'number')}
+    <label for="kind">Type</label><select id="kind"><option value="exam">Exam</option><option value="test">Test</option><option value="quiz">Quiz</option><option value="assignment">Assignment</option></select>
+    ${field('title', 'Title')}<label for="notes">Instructions</label><textarea id="notes" rows="3"></textarea>${field('mins', 'Time allowed in minutes', 'number')}<label for="opens">Opens, Lusaka time (optional)</label><input id="opens" type="datetime-local"><label for="closes">Closes, Lusaka time (optional)</label><input id="closes" type="datetime-local">
     <button>Create</button></form>` : '') + '<ul></ul>';
   const list = view.querySelector('ul');
   if (!items.length) list.textContent = lect ? 'Nothing here yet. Create your first exam above.' : 'No exams waiting for you.';
   items.forEach(a => {
     const info = `${a.kind}, ${a.duration_minutes} minutes`;
-    if (!lect) return list.append(row(a.title, info, btn('Start', () => take(a), false)));
+    if (!lect) return list.append(row(a.title, info, btn('Open', () => intro(a), false)));
     list.append(row(a.title, `${info}. ${a.published ? 'Published' : 'Draft'}`,
       a.published ? btn('Mark and release', () => marking(c, a)) : btn('Add questions and publish', () => editor(c, a))));
   });
   view.append(btn('Back', home));
   if (lect) onSubmit(async () => {
-    check(await db.from('assessments').insert({ class_id: c.id, kind: val('kind'), title: val('title'), duration_minutes: +val('mins') }));
+    check(await db.from('assessments').insert({ class_id: c.id, kind: val('kind'), title: val('title'), duration_minutes: +val('mins'), instructions: val('notes') || null, opens_at: lusaka(val('opens')), closes_at: lusaka(val('closes')) }));
     await classScreen(c, lect);
   });
 }
@@ -271,7 +297,7 @@ async function classScreen(c, lect) {
 async function editor(c, a) {
   const qs = check(await db.from('questions').select('*').eq('assessment_id', a.id).order('position'));
   view.innerHTML = `<h2>${h(a.title)}</h2><ul></ul><form>
-    <label for="type">Question type</label><select id="type"><option value="multiple_choice">Multiple choice</option><option value="true_false">True or false</option><option value="one_word">One word</option><option value="essay">Essay</option></select>
+    <label for="type">Question type</label><select id="type"><option value="multiple_choice">Multiple choice</option><option value="true_false">True or false</option><option value="one_word">Short answer (marked automatically if exact)</option><option value="essay">Essay</option></select>
     <label for="q">Question</label><textarea id="q" rows="3" required></textarea>
     <label for="opts">Choices, one per line (multiple choice only)</label><textarea id="opts" rows="4"></textarea>
     <label for="ans">Correct answer (leave empty for essay)</label><input id="ans">
@@ -281,7 +307,7 @@ async function editor(c, a) {
   qs.forEach(q => view.querySelector('ul').append(row(`${q.position}. ${q.prompt}`, `${q.marks} marks`)));
   view.append(btn('Publish to students', async () => {
     if (!qs.length) throw new Error('Add at least one question first.');
-    if (!confirm('Publish now? You cannot add questions afterwards.')) return;
+    if (!await ask('Publish now? You cannot add questions afterwards.', 'Publish')) return;
     check(await db.from('assessments').update({ published: true }).eq('id', a.id));
     await classScreen(c, true);
   }, false), btn('Back', () => classScreen(c, true)));
@@ -296,61 +322,100 @@ async function editor(c, a) {
   });
 }
 
+const when = d => d ? new Date(d).toLocaleString('en-GB', { timeZone: 'Africa/Lusaka', dateStyle: 'medium', timeStyle: 'short' }) + ' CAT' : '';
+const lusaka = v => v ? v + ':00+02:00' : null;
+const stored = () => JSON.parse(localStorage.getItem('stp_draft') || 'null');
+
+// In-page question, because some phone browsers block pop-up confirmations
+function ask(text, yes) {
+  document.getElementById('ask')?.remove();
+  const box = document.createElement('div'); box.id = 'ask';
+  box.innerHTML = `<p><strong>${h(text)}</strong></p>`;
+  box.append(btn(yes, async () => { box.remove(); act(true); }, false), btn('Cancel', () => { box.remove(); act(false); }));
+  let act; view.append(box); box.scrollIntoView();
+  return new Promise(done => { act = done; });
+}
+
 async function sendPending() {
-  const p = JSON.parse(localStorage.getItem('stp_pending') || 'null');
-  if (!p) return;
+  const p = stored();
+  if (!p || !p.final) return;
   const r = await db.rpc('submit_attempt', { p_attempt: p.id, p_answers: p.answers });
-  if (!r.error || r.error.message === 'Nothing to submit') localStorage.removeItem('stp_pending');
+  if (!r.error || r.error.message === 'Nothing to submit') localStorage.removeItem('stp_draft');
+}
+
+async function intro(a) {
+  await sendPending();
+  const i = check(await db.rpc('exam_info', { p_assessment: a.id }));
+  view.innerHTML = `<h2>${h(i.title)}</h2><p style="white-space:pre-wrap">${h(i.instructions || 'Answer all the questions.')}</p>
+    <ul><li><strong>Total marks: ${i.total}</strong><span>${i.count} questions</span></li><li><strong>Duration: ${i.duration_minutes} minutes</strong><span>${i.closes_at ? 'Closes ' + h(when(i.closes_at)) : ''}${i.opens_at ? ' Opens ' + h(when(i.opens_at)) : ''}</span></li></ul>
+    <p>The timer starts when you tap Start and keeps running if you leave. Your answers save as you write.</p>`;
+  view.append(btn(i.started ? 'Continue' : 'Start', () => take(a), false), btn('Back', home));
 }
 
 async function take(a) {
-  if (!confirm('You can only do this once. Leaving this screen submits your answers. Start now?')) return;
   const t = check(await db.rpc('start_attempt', { p_assessment: a.id }));
+  if (t.expired) { await home(); say('Time ran out. Your saved answers were submitted.'); return; }
   chrome(false);
-  view.innerHTML = `<p id="timer"></p><h2>${h(t.title)}</h2><form>` + t.questions.map((q, i) =>
+  const old = stored(), answers = { ...t.draft, ...(old?.id === t.attempt_id ? old.answers : {}) };
+  view.innerHTML = `<p id="timer"></p><p id="saved"></p><h2>${h(t.title)}</h2><form>` + t.questions.map((q, i) =>
     `<p><strong>${i + 1}. ${h(q.prompt)}</strong> (${q.marks} marks)</p>` +
     (q.options ? `<select data-q="${q.id}"><option value="">Choose an answer</option>${q.options.map(o => `<option>${h(o)}</option>`).join('')}</select>`
-      : `<textarea data-q="${q.id}" rows="${q.kind === 'essay' ? 8 : 1}" autocomplete="off"></textarea>`)).join('') +
-    '<button>Submit answers</button></form>';
-  const form = view.querySelector('form');
+      : `<textarea data-q="${q.id}" rows="${q.kind === 'essay' ? 8 : 2}" autocomplete="off"></textarea>`)).join('') +
+    '<button>Submit</button></form>';
+  const form = view.querySelector('form'), boxes = [...form.querySelectorAll('[data-q]')];
+  boxes.forEach(x => x.value = answers[x.dataset.q] ?? '');
   ['copy', 'cut', 'paste', 'drop', 'contextmenu'].forEach(e => form.addEventListener(e, x => x.preventDefault()));
-  const save = () => localStorage.setItem('stp_pending', JSON.stringify({ id: t.attempt_id,
-    answers: Object.fromEntries([...form.querySelectorAll('[data-q]')].map(x => [x.dataset.q, x.value])) }));
-  save(); form.oninput = save;
-  const end = Math.min(Date.now() + t.duration_minutes * 60000, t.closes_at ? Date.parse(t.closes_at) : Infinity);
-  let done = false, clock;
+  const note = text => { const el = document.getElementById('saved'); if (el) el.textContent = text; };
+  const collect = () => Object.fromEntries(boxes.map(x => [x.dataset.q, x.value]));
+  const keep = final => localStorage.setItem('stp_draft', JSON.stringify({ id: t.attempt_id, answers: collect(), final }));
+  let dirty = true, done = false, clock, syncing;
+  const sync = async () => {
+    if (!dirty || done) return; dirty = false;
+    const r = await db.rpc('save_draft', { p_attempt: t.attempt_id, p_answers: collect() });
+    if (r.error) dirty = true;
+    note(r.error ? 'Saved on this phone. Waiting for internet.' : 'Saved');
+  };
+  form.oninput = () => { dirty = true; keep(false); note('Saving…'); };
+  const left = () => { if (document.hidden) sync(); };
+  const end = Date.now() + t.seconds_left * 1000;
   const finish = async () => {
-    if (done) return; done = true;
-    clearInterval(clock); document.removeEventListener('visibilitychange', left);
-    save(); view.innerHTML = '<p>Sending your answers…</p>';
+    if (done) return; done = true; keep(true);
+    clearInterval(clock); clearInterval(syncing); document.removeEventListener('visibilitychange', left);
+    view.innerHTML = '<p>Sending your answers…</p>';
     await sendPending();
-    const waiting = localStorage.getItem('stp_pending');
-    view.innerHTML = `<p>${waiting ? 'Your answers are saved on this phone. Connect to the internet and tap Continue.' : 'Submitted. Your lecturer will release the results.'}</p>`;
+    view.innerHTML = `<p>${stored() ? 'Your answers are saved on this phone. Connect to the internet and tap Continue.' : 'Submitted. Your lecturer will release the results.'}</p>`;
     view.append(btn('Continue', home, false));
   };
-  const left = () => { if (document.hidden) finish(); };
   const tick = () => {
-    const s = Math.max(0, Math.round((end - Date.now()) / 1000));
-    document.getElementById('timer').textContent = `Time left ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-    if (!s) finish();
+    const el = document.getElementById('timer');
+    if (!el) { clearInterval(clock); clearInterval(syncing); return; }
+    const n = Math.max(0, Math.round((end - Date.now()) / 1000));
+    el.textContent = `Time left ${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+    if (!n) finish();
   };
-  clock = setInterval(tick, 1000); tick();
+  keep(false); clock = setInterval(tick, 1000); syncing = setInterval(sync, 4000); tick();
   document.addEventListener('visibilitychange', left);
-  form.onsubmit = e => { e.preventDefault(); finish(); };
+  form.onsubmit = async e => { e.preventDefault(); if (await ask('Submit your answers? You cannot change them afterwards.', 'Yes, submit')) finish(); };
 }
 
 async function marking(c, a) {
-  const tries = check(await db.from('attempts').select('*, profiles(full_name, student_id), answers(*, questions(prompt, marks, position))').eq('assessment_id', a.id));
-  view.innerHTML = `<h2>${h(a.title)}</h2>` + (tries.length ? '' : '<p>No submissions yet.</p>');
-  tries.forEach(t => {
+  check(await db.rpc('close_expired', { p_assessment: a.id }));
+  const tries = check(await db.from('attempts').select('*, answers(*, questions(prompt, marks, position, correct_answer))').eq('assessment_id', a.id));
+  const class_ = check(await db.from('enrolments').select('student_id, profiles(full_name, student_id)').eq('class_id', c.id));
+  view.innerHTML = `<h2>${h(a.title)}</h2>`;
+  view.append(btn('Refresh', () => marking(c, a)));
+  if (!class_.length) view.insertAdjacentHTML('beforeend', '<p>No students have joined this class.</p>');
+  class_.forEach(e => {
+    const t = tries.find(x => x.student_id === e.student_id);
     const f = document.createElement('form');
-    const ans = t.answers.sort((x, y) => x.questions.position - y.questions.position);
-    f.innerHTML = `<h2>${h(t.profiles.full_name)} (${h(t.profiles.student_id)})</h2><p>${t.submitted_at ? 'Score ' + t.score + (t.late ? ', late' : '') : 'Not submitted'}</p>` +
-      ans.map((n, i) => `<p><strong>${h(n.questions.prompt)}</strong><br>${h(n.response || 'No answer')}</p>
+    const ans = (t?.answers || []).sort((x, y) => x.questions.position - y.questions.position);
+    const status = !t ? 'Not started' : t.submitted_at ? `Submitted ${when(t.submitted_at)}. Score ${t.score}${t.late ? ', late' : ''}` : `Writing. Started ${when(t.started_at)}`;
+    f.innerHTML = `<h3>${h(e.profiles.full_name)} (${h(e.profiles.student_id)})</h3><p>${h(status)}</p>` +
+      ans.map((n, i) => `<p><strong>${h(n.questions.prompt)}</strong><br>${h(n.response || 'No answer')}${n.questions.correct_answer ? `<br><small>Correct: ${h(n.questions.correct_answer)}</small>` : ''}</p>
       <input type="number" step="any" min="0" max="${n.questions.marks}" value="${n.marks_awarded ?? ''}" placeholder="Marks out of ${n.questions.marks}" data-m="${i}">
       <input value="${h(n.feedback)}" placeholder="Feedback" data-f="${i}">`).join('') + (ans.length ? '<button>Save marks</button>' : '');
-    f.onsubmit = async e => {
-      e.preventDefault(); say('');
+    f.onsubmit = async ev => {
+      ev.preventDefault(); say('');
       try {
         for (const [i, n] of ans.entries()) {
           const m = f.querySelector(`[data-m="${i}"]`).value;
@@ -362,7 +427,7 @@ async function marking(c, a) {
     view.append(f);
   });
   view.append(btn(a.results_released ? 'Results released' : 'Release results', async () => {
-    if (!confirm('Show scores to students? Save your marks first.')) return;
+    if (!await ask('Show scores to students? Save your marks first.', 'Release')) return;
     check(await db.from('assessments').update({ results_released: true }).eq('id', a.id));
     a.results_released = true; say('Results released.');
   }, false), btn('Back', () => classScreen(c, true)));
@@ -384,8 +449,9 @@ async function results() {
 
 (async () => {
   try {
+    const recovering = location.hash.includes('type=recovery');
     db = supabase.createClient('https://whkbnucfesiqydobbrrm.supabase.co', 'sb_publishable_WBydI_HpWnUmAya0xLhPzQ_oHwuFhvK');
-    await home();
+    if (recovering) passwordScreen(); else await home();
   } catch (e) {
     say('Could not connect. Check your internet and reload the page.');
   }

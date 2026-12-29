@@ -48,11 +48,16 @@ button.pick.first{background:#fff;color:#14503a}
 nav{position:fixed;left:12px;right:12px;bottom:12px;max-width:456px;margin:auto;display:flex;background:var(--card);border:1px solid var(--line);border-radius:26px;padding:6px}
 nav button{margin:0;padding:6px 0;background:none;border:0;font-size:12px;display:grid;justify-items:center}
 [hidden]{display:none!important}
+#bell{width:auto;margin:0 0 0 auto;padding:8px;background:none}
+.menu{border:1px solid var(--line);border-radius:18px;overflow:hidden;background:var(--card)}
+.menu button{display:flex;gap:14px;align-items:center;text-align:left;margin:0;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;color:var(--ink)}
+.menu button:last-child{border-bottom:0}.menu svg{color:var(--chalk);flex:none}.menu small{display:block;font-weight:400;color:var(--soft)}
+.menu i{margin-left:auto;font-style:normal;color:var(--soft)}
 @media print{:root{--bg:#fff;--card:#fff;--ink:#000;--soft:#333;--line:#999}header,nav,button,form,#msg{display:none!important}main{max-width:none}li{break-inside:avoid}}
 </style>
 </head>
 <body>
-<header><div class="badge"></div><div><b>SMART TEACHER <em>PRO</em></b><small id="who"></small></div></header>
+<header><div class="badge"></div><div><b>SMART TEACHER <em>PRO</em></b><small id="who"></small></div><button type="button" id="bell" aria-label="Notifications" hidden></button></header>
 <main>
 <p id="msg" role="status">Loading…</p>
 <div id="view"></div>
@@ -167,12 +172,17 @@ const paths = {
   book: 'M3 5h7l2 2 2-2h7v14h-7l-2 2-2-2H3zM12 7v14',
   plan: 'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4',
   home: 'M3 11l9-8 9 8M5 10v11h14V10',
-  more: 'M5 12h.01M12 12h.01M19 12h.01'
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  bell: 'M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4',
+  person: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-5 4-7 8-7s8 2 8 7',
+  out: 'M14 4h6v16h-6M4 12h11M11 8l4 4-4 4'
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[n]}"/></svg>`;
 document.querySelector('header .badge').innerHTML = icon('cap');
 let me;
-const chrome = on => { document.querySelector('nav').hidden = !on; };
+const chrome = on => { document.querySelector('nav').hidden = !on; document.getElementById('bell').hidden = !on; };
+document.getElementById('bell').innerHTML = icon('bell');
+document.getElementById('bell').onclick = () => alerts().catch(e => say(e.message));
 
 function landing() {
   document.body.className = 'land'; chrome(false); say('');
@@ -249,17 +259,91 @@ async function workList(kinds, title) {
   const list = check(await db.from('assessments').select('*, classes(id, name, code)').in('kind', kinds));
   page(title, 'Nothing here yet. Open a class to add work.', list.map(a => row(a.title, a.classes.name, btn('Open', () => me.role === 'lecturer' ? classScreen(a.classes, true) : intro(a)))));
 }
+const kinds = { multiple_choice: 'Multiple choice', true_false: 'True or false', one_word: 'One word', fill_blank: 'Fill in the blank', essay: 'Essay' };
+const copyFields = q => ({ kind: q.kind, prompt: q.prompt, options: q.options, correct_answer: q.correct_answer, explanation: q.explanation, marks: q.marks });
+const loadBank = async () => check(await db.from('bank_questions').select('*').order('subject').order('topic').order('created_at'));
+const found = (list, text) => list.filter(q => `${q.subject} ${q.topic} ${q.difficulty} ${q.prompt}`.toLowerCase().includes(text.toLowerCase()));
+
 async function bank() {
-  const list = check(await db.from('questions').select('prompt, marks, assessments(title)'));
-  page('Question bank', 'No questions yet.', list.map(q => row(q.prompt, `${q.assessments.title}, ${q.marks} marks`)));
+  const list = await loadBank();
+  view.innerHTML = `<h2>Question bank</h2><input id="find" placeholder="Search subject, topic or question" aria-label="Search"><ul></ul>`;
+  const show = () => view.querySelector('ul').replaceChildren(...found(list, val('find')).map(q =>
+    row(q.prompt, [q.subject, q.topic, kinds[q.kind], q.difficulty, q.marks + ' marks'].filter(Boolean).join(', '),
+      btn('Edit', () => bankForm(q)),
+      btn('Delete', async () => { if (!await ask('Delete this question from the bank?', 'Delete')) return; check(await db.from('bank_questions').delete().eq('id', q.id)); await bank(); }))));
+  document.getElementById('find').oninput = show; show();
+  if (!list.length) view.querySelector('ul').textContent = 'No questions saved yet.';
+  view.append(btn('+ New question', () => bankForm(), false), btn('Back', more));
+}
+
+function bankForm(q = {}) {
+  view.innerHTML = `<h2>${q.id ? 'Edit' : 'New'} question</h2><form>${field('subject', 'Subject')}${field('topic', 'Topic')}
+    <label for="difficulty">Difficulty</label><select id="difficulty"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select>
+    <label for="type">Question type</label><select id="type">${Object.entries(kinds).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>
+    <label for="q">Question</label><textarea id="q" rows="3" required></textarea>
+    <label for="opts">Choices, one per line (multiple choice only)</label><textarea id="opts" rows="4"></textarea>
+    <label for="ans">Correct answer (empty for essay). Separate other accepted answers with |</label><input id="ans">
+    <label for="why">Explanation</label><textarea id="why" rows="2"></textarea>
+    ${field('marks', 'Marks', 'number')}<button>Save question</button></form>`;
+  const values = { subject: q.subject, topic: q.topic, difficulty: q.difficulty || 'medium', type: q.kind || 'multiple_choice', q: q.prompt, opts: q.options?.join('\n'), ans: q.correct_answer, why: q.explanation, marks: q.marks ?? 1 };
+  Object.entries(values).forEach(([id, v]) => { document.getElementById(id).value = v ?? ''; });
+  view.append(btn('Back', bank));
+  onSubmit(async () => {
+    const kind = val('type'), ans = val('ans');
+    const options = kind === 'multiple_choice' ? val('opts').split('\n').map(x => x.trim()).filter(Boolean) : kind === 'true_false' ? ['True', 'False'] : null;
+    if (options && !options.some(o => o.toLowerCase() === ans.toLowerCase())) throw new Error('The correct answer must match one of the choices.');
+    if (kind !== 'essay' && !ans) throw new Error('Enter the correct answer.');
+    const data = { subject: val('subject'), topic: val('topic'), difficulty: val('difficulty'), kind, prompt: val('q'), options, correct_answer: ans || null, explanation: val('why') || null, marks: +val('marks') };
+    check(q.id ? await db.from('bank_questions').update(data).eq('id', q.id) : await db.from('bank_questions').insert(data));
+    await bank();
+  });
+}
+
+async function pick(c, a) {
+  const list = await loadBank();
+  const used = check(await db.from('questions').select('prompt, position').eq('assessment_id', a.id));
+  let next = Math.max(0, ...used.map(x => x.position));
+  view.innerHTML = `<h2>Add from question bank</h2><input id="find" placeholder="Search subject or topic" aria-label="Search"><ul></ul>`;
+  const show = () => view.querySelector('ul').replaceChildren(...found(list, val('find')).map(q => {
+    const added = used.some(u => u.prompt === q.prompt);
+    return row(q.prompt, [q.subject, q.topic, q.difficulty, q.marks + ' marks', added ? 'Already added' : ''].filter(Boolean).join(', '),
+      ...(added ? [] : [btn('Add to this work', async () => {
+        check(await db.from('questions').insert({ ...copyFields(q), assessment_id: a.id, position: ++next }));
+        used.push(q); show();
+      }, false)]));
+  }));
+  document.getElementById('find').oninput = show; show();
+  if (!list.length) view.querySelector('ul').textContent = 'The bank is empty. Add questions from the More page.';
+  view.append(btn('Done', () => editor(c, a)));
 }
 async function reports() {
-  const list = check(await db.from('attempts').select('score, profiles(full_name, student_id), assessments(title)').not('submitted_at', 'is', null));
-  page('Reports', 'No submissions yet.', list.map(t => row(`${t.profiles.full_name} (${t.profiles.student_id})`, `${t.assessments.title}: ${t.score}`)));
+  const list = check(await db.from('classes').select('*, enrolments(count)').order('name'));
+  const rows = [];
+  for (const c of list) {
+    const marks = check(await db.rpc('gradebook', { p_class: c.id })).map(st => grade(c, st).total).filter(t => t !== null);
+    const avg = marks.length ? Math.round(marks.reduce((x, y) => x + y, 0) * 10 / marks.length) / 10 : null;
+    const info = `${c.enrolments[0]?.count ?? 0} students. ` + (avg === null ? 'No marks yet' : `Average ${avg}%, ${marks.filter(t => t >= c.pass_mark).length} of ${marks.length} passing`);
+    rows.push(row(c.name, info, btn('Open report, PDF and CSV', () => gradebook(c))));
+  }
+  page('Results and reports', 'Create a class first.', rows);
+  view.append(btn('Back', more));
 }
 function more() {
-  view.innerHTML = '<h2>More</h2>';
-  view.append(btn('My profile', profileScreen), btn('Log out', logout));
+  const lect = me.role === 'lecturer';
+  view.innerHTML = `<h2>More</h2><p>${h(me.full_name)}</p><div class="menu" id="items"></div><br><div class="menu" id="exit"></div>`;
+  const item = (box, i, title, info, run) => {
+    const b = btn('', run); b.className = '';
+    b.innerHTML = `${icon(i)}<span>${title}<small>${info}</small></span>${info ? '<i>›</i>' : ''}`;
+    document.getElementById(box).append(b);
+  };
+  if (lect) {
+    item('items', 'book', 'Question bank', 'Reusable questions by subject and topic', bank);
+    item('items', 'plan', 'Lesson planner', 'Timetable, topics, objectives and resources', planner);
+  }
+  item('items', 'cap', 'Results and reports', lect ? 'Class performance, PDF and CSV exports' : 'Your released results', lect ? reports : results);
+  item('items', 'bell', 'Notifications', lect ? 'Enrolments, submissions and exam alerts' : 'New work, deadlines and results', alerts);
+  item('items', 'person', 'My profile', 'Details, password and account', profileScreen);
+  item('exit', 'out', 'Log out', '', logout);
 }
 
 const h = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -436,6 +520,7 @@ async function myGrades(cl) {
 
 async function alerts() {
   const list = check(await db.rpc('notifications'));
+  if (me.role === 'lecturer') list.unshift(...check(await db.rpc('join_alerts')));
   page('Notifications', 'Nothing new.', list.map(n => row(n.title, n.info)));
   view.append(btn('Back', home));
 }
@@ -510,8 +595,9 @@ async function editor(c, a) {
   const set = (id, v) => { document.getElementById(id).value = v ?? ''; };
   qs.forEach((q, i) => view.querySelector('ul').append(row(`${i + 1}. ${q.prompt}`, `${q.marks} marks`,
     btn('Edit', () => { editing = q.id; set('type', q.kind); set('q', q.prompt); set('opts', (q.options || []).join('\n')); set('ans', q.correct_answer); set('why', q.explanation); set('marks', q.marks); document.getElementById('q').focus(); }),
+    btn('Save to bank', async () => { check(await db.from('bank_questions').insert({ ...copyFields(q), subject: c.subject })); say('Saved to the question bank.'); }),
     btn('Delete', async () => { if (!await ask('Delete this question?', 'Delete')) return; check(await db.from('questions').delete().eq('id', q.id)); await editor(c, a); }))));
-  view.append(btn('Publish to students', async () => {
+  view.append(btn('Add from question bank', () => pick(c, a)), btn('Publish to students', async () => {
     if (!qs.length) throw new Error('Add at least one question first.');
     if (!await ask('Publish now? You cannot change questions afterwards.', 'Publish')) return;
     check(await db.from('assessments').update({ published: true }).eq('id', a.id));

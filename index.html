@@ -277,7 +277,7 @@ async function classScreen(c, lect) {
   const items = check(await db.from('assessments').select('*, questions(count)').eq('class_id', c.id).order('created_at'));
   view.innerHTML = `<h2>${h(c.name)}</h2>` + (lect ? `<form>
     <label for="kind">Type</label><select id="kind"><option value="exam">Exam</option><option value="test">Test</option><option value="quiz">Quiz</option><option value="assignment">Assignment</option></select>
-    ${field('title', 'Title')}<label for="notes">Instructions</label><textarea id="notes" rows="3"></textarea>${field('mins', 'Time allowed in minutes', 'number')}<label for="opens">Opens, Lusaka time (optional)</label><input id="opens" type="datetime-local"><label for="closes">Closes, Lusaka time (optional)</label><input id="closes" type="datetime-local">
+    ${field('title', 'Title')}<label for="notes">Instructions</label><textarea id="notes" rows="3"></textarea>${field('mins', 'Time allowed in minutes', 'number')}<label for="opens">Opens, Lusaka time (optional)</label><input id="opens" type="datetime-local"><label for="closes">Closes, Lusaka time (optional)</label><input id="closes" type="datetime-local"><label for="shuf">Order of questions and choices</label><select id="shuf"><option value="">Keep my order</option><option value="1">Shuffle for each student</option></select>
     <button>Create</button></form>` : '') + '<ul></ul>';
   const list = view.querySelector('ul');
   if (!items.length) list.textContent = lect ? 'Nothing here yet. Create your first exam above.' : 'No exams waiting for you.';
@@ -289,7 +289,7 @@ async function classScreen(c, lect) {
   });
   view.append(btn('Back', home));
   if (lect) onSubmit(async () => {
-    check(await db.from('assessments').insert({ class_id: c.id, kind: val('kind'), title: val('title'), duration_minutes: +val('mins'), instructions: val('notes') || null, opens_at: lusaka(val('opens')), closes_at: lusaka(val('closes')) }));
+    check(await db.from('assessments').insert({ class_id: c.id, kind: val('kind'), title: val('title'), duration_minutes: +val('mins'), instructions: val('notes') || null, shuffle: !!val('shuf'), opens_at: lusaka(val('opens')), closes_at: lusaka(val('closes')) }));
     await classScreen(c, lect);
   });
 }
@@ -297,17 +297,21 @@ async function classScreen(c, lect) {
 async function editor(c, a) {
   const qs = check(await db.from('questions').select('*').eq('assessment_id', a.id).order('position'));
   view.innerHTML = `<h2>${h(a.title)}</h2><ul></ul><form>
-    <label for="type">Question type</label><select id="type"><option value="multiple_choice">Multiple choice</option><option value="true_false">True or false</option><option value="one_word">Short answer (marked automatically if exact)</option><option value="essay">Essay</option></select>
-    <label for="q">Question</label><textarea id="q" rows="3" required></textarea>
+    <label for="type">Question type</label><select id="type"><option value="multiple_choice">Multiple choice</option><option value="true_false">True or false</option><option value="one_word">Short answer (marked automatically if exact)</option><option value="fill_blank">Fill in the blank</option><option value="essay">Essay</option></select>
+    <label for="q">Question (show a blank as ____)</label><textarea id="q" rows="3" required></textarea>
     <label for="opts">Choices, one per line (multiple choice only)</label><textarea id="opts" rows="4"></textarea>
-    <label for="ans">Correct answer (leave empty for essay)</label><input id="ans">
+    <label for="ans">Correct answer (empty for essay). Separate other accepted answers with |</label><input id="ans">
     <label for="why">Explanation shown after release</label><textarea id="why" rows="2"></textarea>
     ${field('marks', 'Marks', 'number')}
-    <button>Add question</button></form>`;
-  qs.forEach(q => view.querySelector('ul').append(row(`${q.position}. ${q.prompt}`, `${q.marks} marks`)));
+    <button>Save question</button></form>`;
+  let editing = null;
+  const set = (id, v) => { document.getElementById(id).value = v ?? ''; };
+  qs.forEach((q, i) => view.querySelector('ul').append(row(`${i + 1}. ${q.prompt}`, `${q.marks} marks`,
+    btn('Edit', () => { editing = q.id; set('type', q.kind); set('q', q.prompt); set('opts', (q.options || []).join('\n')); set('ans', q.correct_answer); set('why', q.explanation); set('marks', q.marks); document.getElementById('q').focus(); }),
+    btn('Delete', async () => { if (!await ask('Delete this question?', 'Delete')) return; check(await db.from('questions').delete().eq('id', q.id)); await editor(c, a); }))));
   view.append(btn('Publish to students', async () => {
     if (!qs.length) throw new Error('Add at least one question first.');
-    if (!await ask('Publish now? You cannot add questions afterwards.', 'Publish')) return;
+    if (!await ask('Publish now? You cannot change questions afterwards.', 'Publish')) return;
     check(await db.from('assessments').update({ published: true }).eq('id', a.id));
     await classScreen(c, true);
   }, false), btn('Back', () => classScreen(c, true)));
@@ -316,8 +320,10 @@ async function editor(c, a) {
     const options = kind === 'multiple_choice' ? val('opts').split('\n').map(x => x.trim()).filter(Boolean)
       : kind === 'true_false' ? ['True', 'False'] : null;
     if (options && !options.some(o => o.toLowerCase() === ans.toLowerCase())) throw new Error('The correct answer must match one of the choices.');
-    if (kind === 'one_word' && !ans) throw new Error('Enter the correct answer.');
-    check(await db.from('questions').insert({ assessment_id: a.id, kind, prompt: val('q'), options, correct_answer: ans || null, explanation: val('why') || null, marks: +val('marks'), position: qs.length + 1 }));
+    if (kind !== 'essay' && !ans) throw new Error('Enter the correct answer.');
+    const q = { assessment_id: a.id, kind, prompt: val('q'), options, correct_answer: ans || null, explanation: val('why') || null, marks: +val('marks') };
+    check(editing ? await db.from('questions').update(q).eq('id', editing)
+      : await db.from('questions').insert({ ...q, position: Math.max(0, ...qs.map(x => x.position)) + 1 }));
     await editor(c, a);
   });
 }
@@ -352,14 +358,16 @@ async function intro(a) {
   view.append(btn(i.started ? 'Continue' : 'Start', () => take(a), false), btn('Back', home));
 }
 
+const mix = list => list.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(p => p[1]);
+
 async function take(a) {
   const t = check(await db.rpc('start_attempt', { p_assessment: a.id }));
   if (t.expired) { await home(); say('Time ran out. Your saved answers were submitted.'); return; }
   chrome(false);
   const old = stored(), answers = { ...t.draft, ...(old?.id === t.attempt_id ? old.answers : {}) };
-  view.innerHTML = `<p id="timer"></p><p id="saved"></p><h2>${h(t.title)}</h2><form>` + t.questions.map((q, i) =>
+  view.innerHTML = `<p id="timer"></p><p id="saved"></p><p id="warn" role="alert"></p><h2>${h(t.title)}</h2><p>${h(me.full_name)}, ${h(me.student_id)}. Total: ${t.questions.reduce((n, q) => n + +q.marks, 0)} marks.</p><p id="left"></p><form>` + (a.shuffle ? mix(t.questions) : t.questions).map((q, i) =>
     `<p><strong>${i + 1}. ${h(q.prompt)}</strong> (${q.marks} marks)</p>` +
-    (q.options ? `<select data-q="${q.id}"><option value="">Choose an answer</option>${q.options.map(o => `<option>${h(o)}</option>`).join('')}</select>`
+    (q.options ? `<select data-q="${q.id}"><option value="">Choose an answer</option>${(a.shuffle && q.kind === 'multiple_choice' ? mix(q.options) : q.options).map(o => `<option>${h(o)}</option>`).join('')}</select>`
       : `<textarea data-q="${q.id}" rows="${q.kind === 'essay' ? 8 : 2}" autocomplete="off"></textarea>`)).join('') +
     '<button>Submit</button></form>';
   const form = view.querySelector('form'), boxes = [...form.querySelectorAll('[data-q]')];
@@ -375,7 +383,10 @@ async function take(a) {
     if (r.error) dirty = true;
     note(r.error ? 'Saved on this phone. Waiting for internet.' : 'Saved');
   };
-  form.oninput = () => { dirty = true; keep(false); note('Saving…'); };
+  form.addEventListener('beforeinput', e => { if (/Paste|Drop/.test(e.inputType)) e.preventDefault(); });
+  const unanswered = () => { const u = boxes.map((x, i) => x.value.trim() ? 0 : i + 1).filter(Boolean); document.getElementById('left').textContent = u.length ? 'Unanswered: ' + u.join(', ') : 'All questions answered.'; return u.length; };
+  unanswered();
+  form.oninput = () => { unanswered(); dirty = true; keep(false); note('Saving…'); };
   const left = () => { if (document.hidden) sync(); };
   const end = Date.now() + t.seconds_left * 1000;
   const finish = async () => {
@@ -391,11 +402,12 @@ async function take(a) {
     if (!el) { clearInterval(clock); clearInterval(syncing); return; }
     const n = Math.max(0, Math.round((end - Date.now()) / 1000));
     el.textContent = `Time left ${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+    if (n <= 300) document.getElementById('warn').textContent = n <= 60 ? 'Less than one minute left.' : 'Less than five minutes left.';
     if (!n) finish();
   };
   keep(false); clock = setInterval(tick, 1000); syncing = setInterval(sync, 4000); tick();
   document.addEventListener('visibilitychange', left);
-  form.onsubmit = async e => { e.preventDefault(); if (await ask('Submit your answers? You cannot change them afterwards.', 'Yes, submit')) finish(); };
+  form.onsubmit = async e => { e.preventDefault(); const u = unanswered(); if (await ask(`${u ? u + ' unanswered. ' : ''}Submit your answers? You cannot change them afterwards.`, 'Yes, submit')) finish(); };
 }
 
 async function marking(c, a) {
@@ -425,6 +437,10 @@ async function marking(c, a) {
       } catch (err) { say(err.message); }
     };
     view.append(f);
+    if (t) view.append(btn('Allow another attempt', async () => {
+      if (!await ask('This erases the attempt and its marks for this student.', 'Erase and allow')) return;
+      check(await db.from('attempts').delete().eq('id', t.id)); await marking(c, a);
+    }));
   });
   view.append(btn(a.results_released ? 'Results released' : 'Release results', async () => {
     if (!await ask('Show scores to students? Save your marks first.', 'Release')) return;

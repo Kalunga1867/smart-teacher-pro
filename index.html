@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Smart Teacher Pro</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#23694f">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&family=Sora:wght@700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#09140f;--card:#11211a;--ink:#f0f6f3;--soft:#9db5a9;--line:#27443a;--board:#23694f;--chalk:#f2c94c;color-scheme:dark}
@@ -48,6 +52,12 @@ button.pick.first{background:#fff;color:#14503a}
 nav{position:fixed;left:12px;right:12px;bottom:12px;max-width:456px;margin:auto;display:flex;background:var(--card);border:1px solid var(--line);border-radius:26px;padding:6px}
 nav button{margin:0;padding:6px 0;background:none;border:0;font-size:12px;display:grid;justify-items:center}
 [hidden]{display:none!important}
+.badge img{width:100%;height:100%;border-radius:inherit}
+#msg{position:fixed;left:16px;right:16px;bottom:96px;max-width:448px;margin:auto;z-index:9;background:#fff;color:#14241e;padding:12px 16px;border-radius:14px;box-shadow:0 6px 24px #0008;font-weight:600}
+#msg:empty{display:none}
+#offline{position:sticky;top:0;z-index:10;background:var(--chalk);color:#14241e;text-align:center;padding:8px;font-weight:700}
+button.busy::after{content:'';display:inline-block;width:14px;height:14px;margin-left:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle}
+@keyframes spin{to{transform:rotate(360deg)}}
 #bell{width:auto;margin:0 0 0 auto;padding:8px;background:none}
 .menu{border:1px solid var(--line);border-radius:18px;overflow:hidden;background:var(--card)}
 .menu button{display:flex;gap:14px;align-items:center;text-align:left;margin:0;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;color:var(--ink)}
@@ -58,6 +68,7 @@ nav button{margin:0;padding:6px 0;background:none;border:0;font-size:12px;displa
 </head>
 <body>
 <header><div class="badge"></div><div><b>SMART TEACHER <em>PRO</em></b><small id="who"></small></div><button type="button" id="bell" aria-label="Notifications" hidden></button></header>
+<div id="offline" role="alert" hidden>No internet connection</div>
 <main>
 <p id="msg" role="status">Loading…</p>
 <div id="view"></div>
@@ -67,7 +78,14 @@ nav button{margin:0;padding:6px 0;background:none;border:0;font-size:12px;displa
 <script>
 const view = document.getElementById('view');
 const msg = document.getElementById('msg');
-const say = t => msg.textContent = t || '';
+let msgTimer;
+const say = t => {
+  clearTimeout(msgTimer);
+  msg.textContent = /failed to fetch|networkerror|load failed/i.test(t) ? 'No internet. Check your connection and try again.' : t || '';
+  if (t) msgTimer = setTimeout(() => { msg.textContent = ''; }, 7000);
+};
+const net = () => { document.getElementById('offline').hidden = navigator.onLine; };
+addEventListener('online', net); addEventListener('offline', net); net();
 let db, role = 'student', mode = 'login';
 
 const field = (id, label, type = 'text') =>
@@ -80,9 +98,9 @@ function onSubmit(fn) {
   form.onsubmit = async e => {
     e.preventDefault();
     const b = form.querySelector('button');
-    b.disabled = true; say('');
+    b.disabled = true; b.classList.add('busy'); say('');
     try { await fn(); } catch (err) { say(err.message); }
-    b.disabled = false;
+    b.disabled = false; b.classList.remove('busy');
   };
 }
 
@@ -178,7 +196,8 @@ const paths = {
   out: 'M14 4h6v16h-6M4 12h11M11 8l4 4-4 4'
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[n]}"/></svg>`;
-document.querySelector('header .badge').innerHTML = icon('cap');
+const logo = '<img src="icon-192.png" alt="">';
+document.querySelector('header .badge').innerHTML = logo;
 let me;
 const chrome = on => { document.querySelector('nav').hidden = !on; document.getElementById('bell').hidden = !on; };
 document.getElementById('bell').innerHTML = icon('bell');
@@ -187,7 +206,7 @@ document.getElementById('bell').onclick = () => alerts().catch(e => say(e.messag
 function landing() {
   document.body.className = 'land'; chrome(false); say('');
   const feature = (i, t, d) => `<div class="feature">${icon(i)}<div><b>${t}</b><small>${d}</small></div></div>`;
-  view.innerHTML = `<div class="logo"><div class="badge">${icon('cap')}</div>SMART TEACHER <span style="color:#23694f">PRO</span></div>
+  view.innerHTML = `<div class="logo"><div class="badge">${logo}</div>SMART TEACHER <span style="color:#23694f">PRO</span></div>
     <p class="tag">Teaching · Assessment · Exams</p>
     <h1 class="big">One academic workspace for lecturers and students.</h1>
     <p>Classes, assignments, timed examinations and results, kept together.</p>
@@ -350,7 +369,7 @@ const h = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&l
 function btn(text, fn, plain = true) {
   const b = document.createElement('button');
   b.type = 'button'; b.textContent = text; if (plain) b.className = 'plain';
-  b.onclick = async () => { b.disabled = true; say(''); try { await fn(); } catch (e) { say(e.message); } b.disabled = false; };
+  b.onclick = async () => { b.disabled = true; b.classList.add('busy'); say(''); try { await fn(); } catch (e) { say(e.message); } b.disabled = false; b.classList.remove('busy'); };
   return b;
 }
 function row(title, info, ...buttons) {

@@ -4,37 +4,59 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Smart Teacher Pro</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&family=Sora:wght@700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f3f6f4;--card:#fff;--ink:#14241e;--soft:#52665d;--line:#c9d5ce;--board:#1f5c46;--on:#fff;--chalk:#f2c94c;--bad:#a12622;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#101a16;--card:#18251f;--ink:#e8f0ec;--soft:#a3b8ae;--line:#34483f;--board:#2f7a5e;--bad:#ff9b94;color-scheme:dark}}
+:root{--bg:#09140f;--card:#11211a;--ink:#f0f6f3;--soft:#9db5a9;--line:#27443a;--board:#23694f;--chalk:#f2c94c;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-header{background:var(--board);color:var(--on);padding:20px;border-bottom:6px solid var(--chalk)}
-header h1{margin:0;font:700 26px Georgia,serif}
-main{max-width:440px;margin:0 auto;padding:20px}
-h2{font:700 20px Georgia,serif;margin:0 0 12px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Plus Jakarta Sans',system-ui,sans-serif}
+body.land{background:var(--board)}
+h1,h2,h3{font-family:Sora,system-ui,sans-serif;line-height:1.2}
+h2{font-size:21px}h3{font-size:16px;text-transform:uppercase;letter-spacing:.04em;color:var(--soft);margin-top:24px}
+header{display:flex;gap:12px;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line)}
+header b{font:700 19px Sora,sans-serif}header em,.logo em{color:var(--chalk);font-style:normal}header small{display:block;color:var(--soft)}
+.badge{width:52px;height:52px;border-radius:16px;background:var(--board);display:grid;place-items:center;flex:none}
+.land header{display:none}
+main{max-width:480px;margin:0 auto;padding:20px 20px 110px}
+svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 label{display:block;margin:12px 0 4px;color:var(--soft)}
-select,textarea{font:inherit;width:100%;padding:12px;border-radius:6px;background:var(--card);color:var(--ink);border:1px solid var(--line)}
-#timer{position:sticky;top:0;background:var(--chalk);color:#14241e;padding:8px;font-weight:700;text-align:center}
-input,button{font:inherit;width:100%;padding:12px;border-radius:6px}
-input{background:var(--card);color:var(--ink);border:1px solid var(--line)}
-button{margin-top:16px;background:var(--board);color:var(--on);border:0;font-weight:600}
-button.plain{background:none;color:var(--ink);border:1px solid var(--line)}
-button:disabled{opacity:.6}
-:focus-visible{outline:3px solid var(--chalk);outline-offset:1px}
+input,select,textarea,button{font:inherit;width:100%;padding:13px;border-radius:14px}
+input,select,textarea{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+button{margin-top:14px;background:var(--board);color:#fff;border:0;font-weight:700}
+button.plain{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.6}:focus-visible{outline:3px solid var(--chalk)}
 .tabs{display:flex;gap:8px}.tabs button{margin:0 0 8px}
-#msg{color:var(--bad);min-height:24px;margin:12px 0}
-ul{list-style:none;padding:0;margin:24px 0}
-li{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px;margin-bottom:8px}
+#msg{color:var(--chalk);margin:0 0 8px}
+#timer{position:sticky;top:0;background:var(--chalk);color:#14241e;padding:8px;font-weight:700;text-align:center;border-radius:10px}
+ul{list-style:none;padding:0}
+li{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:10px}
 li strong{display:block}li span{color:var(--soft)}
+.logo{display:inline-flex;gap:12px;align-items:center;background:#fff;color:#14241e;padding:14px;border-radius:22px;font:700 15px Sora,sans-serif}
+.logo .badge{color:#fff}
+.tag{letter-spacing:.2em;font-size:12px;margin-top:40px;text-transform:uppercase;opacity:.75}
+.big{font-size:32px;margin:8px 0}
+button.pick,.feature{display:flex;gap:16px;align-items:center;text-align:left;padding:18px;border-radius:20px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#fff;margin-top:12px}
+button.pick.first{background:#fff;color:#14503a}
+.pick small,.feature small{display:block;font-weight:400;opacity:.75}
+.hero{background:var(--board);border-radius:30px;padding:26px}.hero h2{font-size:28px;margin:6px 0}
+.hero button{width:auto;background:#fff;color:#14503a;padding:12px 24px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}
+.stats div{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px;color:var(--soft)}
+.stats b{display:block;font:700 32px Sora,sans-serif;color:var(--ink)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.tiles button{margin:0;padding:20px 4px;font-size:13px;display:grid;justify-items:center;gap:8px}
+.tiles svg,nav svg{color:var(--chalk)}
+nav{position:fixed;left:12px;right:12px;bottom:12px;max-width:456px;margin:auto;display:flex;background:var(--card);border:1px solid var(--line);border-radius:26px;padding:6px}
+nav button{margin:0;padding:6px 0;background:none;border:0;font-size:12px;display:grid;justify-items:center}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
-<header><h1>Smart Teacher Pro</h1></header>
+<header><div class="badge"></div><div><b>SMART TEACHER <em>PRO</em></b><small id="who"></small></div></header>
 <main>
 <p id="msg" role="status">Loading…</p>
 <div id="view"></div>
 </main>
+<nav hidden></nav>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 const view = document.getElementById('view');
@@ -107,37 +129,109 @@ function finishScreen(user) {
   });
 }
 
-async function logout() { await db.auth.signOut(); say(''); authScreen(); }
+async function logout() { await db.auth.signOut(); landing(); }
+
+
+const paths = {
+  cap: 'M2 9l10-5 10 5-10 5zM6 11v5c3 3 9 3 12 0v-5',
+  people: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 010 7M18 15c3 1 4 3 4 6',
+  work: 'M8 4H5v17h14V4h-3M8 3h8v4H8zM9 12h6M9 16h6',
+  exam: 'M6 3h9l4 4v14H6zM9 14l2 2 4-4',
+  book: 'M3 5h7l2 2 2-2h7v14h-7l-2 2-2-2H3zM12 7v14',
+  plan: 'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4',
+  home: 'M3 11l9-8 9 8M5 10v11h14V10',
+  more: 'M5 12h.01M12 12h.01M19 12h.01'
+};
+const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[n]}"/></svg>`;
+document.querySelector('header .badge').innerHTML = icon('cap');
+let me;
+const chrome = on => { document.querySelector('nav').hidden = !on; };
+
+function landing() {
+  document.body.className = 'land'; chrome(false); say('');
+  const feature = (i, t, d) => `<div class="feature">${icon(i)}<div><b>${t}</b><small>${d}</small></div></div>`;
+  view.innerHTML = `<div class="logo"><div class="badge">${icon('cap')}</div>SMART TEACHER <span style="color:#23694f">PRO</span></div>
+    <p class="tag">Teaching · Assessment · Exams</p>
+    <h1 class="big">One academic workspace for lecturers and students.</h1>
+    <p>Classes, assignments, timed examinations and results, kept together.</p>
+    <button class="pick first" data-r="lecturer">${icon('cap')}<div>Lecturer sign in<small>Email and password. Invitation code to register</small></div></button>
+    <button class="pick" data-r="student">${icon('people')}<div>Student sign in<small>Student ID and password</small></div></button><br>
+    ${feature('people', 'Digital class register', 'Join with a class code')}
+    ${feature('work', 'Assignments and questions', 'Multiple choice, true or false, one word, essay')}
+    ${feature('exam', 'Timed examinations', 'Countdown and automatic marking')}
+    ${feature('book', 'Results and reports', 'Marks, feedback and scores')}`;
+  view.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
+    role = b.dataset.r; mode = 'login'; document.body.className = ''; document.getElementById('who').textContent = ''; authScreen(); view.append(btn('Back', landing));
+  });
+}
+
+function bar() {
+  const nav = document.querySelector('nav'); nav.innerHTML = ''; chrome(true);
+  [['home', 'Home', home], ['people', 'Classes', classes], ['work', 'Work', () => workList(['assignment'], 'Assignments')], ['exam', 'Exams', () => workList(['exam', 'quiz'], 'Exams and quizzes')], ['more', 'More', more]]
+    .forEach(([i, t, fn]) => { const b = btn('', fn); b.className = ''; b.innerHTML = icon(i) + t; nav.append(b); });
+}
 
 async function home() {
   const { data: { session } } = await db.auth.getSession();
   say('');
-  if (session) await sendPending();
-  if (!session) return authScreen();
-  const me = check(await db.from('profiles').select('*').eq('id', session.user.id).maybeSingle());
+  if (!session) return landing();
+  await sendPending();
+  document.body.className = '';
+  me = check(await db.from('profiles').select('*').eq('id', session.user.id).maybeSingle());
   if (!me) return finishScreen(session.user);
   const lect = me.role === 'lecturer';
-  const classes = check(await db.from('classes').select('id, name, code, enrolments(count)').order('created_at'));
-  view.innerHTML = `<h2></h2>
-    <form>${lect ? field('new', 'New class name') : field('new', 'Class code')}
-    <button>${lect ? 'Create class' : 'Join class'}</button></form>
-    <ul></ul><button type="button" class="plain" id="out">Log out</button>`;
-  view.querySelector('h2').textContent = 'Welcome, ' + me.full_name;
-  const list = view.querySelector('ul');
-  if (!classes.length) list.textContent = lect ? 'No classes yet. Create your first one above.' : 'No classes yet. Ask your lecturer for the class code.';
-  classes.forEach(c => {
-    const li = document.createElement('li');
-    const a = document.createElement('strong'), b = document.createElement('span');
-    a.textContent = c.name;
-    b.textContent = lect ? `Class code: ${c.code}. Students: ${c.enrolments[0]?.count ?? 0}` : 'Joined';
-    li.append(a, b, btn('Open', () => classScreen(c, lect))); list.append(li);
-  });
-  if (!lect) document.getElementById('out').before(btn('My results', results));
-  document.getElementById('out').onclick = logout;
+  document.getElementById('who').textContent = `${lect ? 'Lecturer' : 'Student'}: ${me.full_name}`;
+  const cl = check(await db.from('classes').select('id, enrolments(student_id)'));
+  const work = check(await db.from('assessments').select('*, classes(id, name, code)').order('created_at', { ascending: false }));
+  const students = new Set(cl.flatMap(c => c.enrolments.map(e => e.student_id))).size;
+  const toMark = lect ? new Set(check(await db.from('answers').select('attempt_id').is('marks_awarded', null)).map(x => x.attempt_id)).size : 0;
+  view.innerHTML = `<div class="hero">${lect ? 'Lecturer' : 'Student'} workspace<h2>Welcome, ${h(me.full_name)}</h2><p>${cl.length} classes${lect ? `, ${students} enrolled students` : ''}</p></div>
+    <div class="stats"><div>${lect ? 'Students' : 'Classes'}<b>${lect ? students : cl.length}</b></div><div>${lect ? 'To mark' : 'Waiting for you'}<b>${lect ? toMark : work.length}</b></div></div>
+    <div class="tiles"></div><h3>Exams and assignments</h3><ul></ul>`;
+  view.querySelector('.hero').append(btn(lect ? '+ New class' : '+ Join class', classes));
+  const soon = () => say('Planner is not built yet.');
+  [['people', 'Classes', classes], ['work', 'Assignments', () => workList(['assignment'], 'Assignments')], ['exam', 'Examinations', () => workList(['exam', 'quiz'], 'Exams and quizzes')],
+   ['book', lect ? 'Question bank' : 'Results', lect ? bank : results], ['plan', 'Planner', () => { soon(); scrollTo(0, 0); }], ['cap', 'Reports', lect ? reports : results]]
+    .forEach(([i, t, fn]) => { const b = btn('', fn); b.innerHTML = icon(i) + t; view.querySelector('.tiles').append(b); });
+  const ul = view.querySelector('ul');
+  if (!work.length) ul.textContent = 'Nothing yet.';
+  work.slice(0, 3).forEach(a => ul.append(row(a.title, `${a.classes.name}, ${a.kind}`, btn('Open', () => classScreen(a.classes, lect)))));
+  bar();
+}
+
+async function classes() {
+  const lect = me.role === 'lecturer';
+  const list = check(await db.from('classes').select('id, name, code, enrolments(count)').order('created_at'));
+  view.innerHTML = `<h2>Classes</h2><form>${field('new', lect ? 'New class name' : 'Class code')}<button>${lect ? 'Create class' : 'Join class'}</button></form><ul></ul>`;
+  const ul = view.querySelector('ul');
+  if (!list.length) ul.textContent = lect ? 'No classes yet.' : 'No classes yet. Ask your lecturer for the class code.';
+  list.forEach(c => ul.append(row(c.name, lect ? `Class code: ${c.code}. Students: ${c.enrolments[0]?.count ?? 0}` : 'Joined', btn('Open', () => classScreen(c, lect)))));
   onSubmit(async () => {
     check(lect ? await db.from('classes').insert({ name: val('new') }) : await db.rpc('join_class', { p_code: val('new') }));
-    await home();
+    await classes();
   });
+}
+
+function page(title, empty, rows) {
+  view.innerHTML = `<h2>${title}</h2><ul></ul>`;
+  const ul = view.querySelector('ul');
+  if (!rows.length) ul.textContent = empty; else ul.append(...rows);
+}
+async function workList(kinds, title) {
+  const list = check(await db.from('assessments').select('*, classes(id, name, code)').in('kind', kinds));
+  page(title, 'Nothing here yet. Open a class to add work.', list.map(a => row(a.title, a.classes.name, btn('Open', () => classScreen(a.classes, me.role === 'lecturer')))));
+}
+async function bank() {
+  const list = check(await db.from('questions').select('prompt, marks, assessments(title)'));
+  page('Question bank', 'No questions yet.', list.map(q => row(q.prompt, `${q.assessments.title}, ${q.marks} marks`)));
+}
+async function reports() {
+  const list = check(await db.from('attempts').select('score, profiles(full_name, student_id), assessments(title)').not('submitted_at', 'is', null));
+  page('Reports', 'No submissions yet.', list.map(t => row(`${t.profiles.full_name} (${t.profiles.student_id})`, `${t.assessments.title}: ${t.score}`)));
+}
+function more() {
+  view.innerHTML = '<h2>More</h2>';
+  view.append(btn('Log out', logout));
 }
 
 const h = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -212,6 +306,7 @@ async function sendPending() {
 async function take(a) {
   if (!confirm('You can only do this once. Leaving this screen submits your answers. Start now?')) return;
   const t = check(await db.rpc('start_attempt', { p_assessment: a.id }));
+  chrome(false);
   view.innerHTML = `<p id="timer"></p><h2>${h(t.title)}</h2><form>` + t.questions.map((q, i) =>
     `<p><strong>${i + 1}. ${h(q.prompt)}</strong> (${q.marks} marks)</p>` +
     (q.options ? `<select data-q="${q.id}"><option value="">Choose an answer</option>${q.options.map(o => `<option>${h(o)}</option>`).join('')}</select>`

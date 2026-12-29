@@ -359,6 +359,36 @@ async function reports() {
   page('Results and reports', 'Create a class first.', rows);
   view.append(btn('Back', more));
 }
+async function backup() {
+  const classes = check(await db.from('classes').select('id, name, subject').order('name'));
+  const marks = [['Class', 'Subject', 'Name', 'Student ID', 'Type', 'Work', 'Mark', 'Out of', 'Comment']];
+  const days = [['Class', 'Name', 'Student ID', 'Date', 'Status', 'Reason']];
+  for (const c of classes) {
+    check(await db.rpc('gradebook', { p_class: c.id })).forEach(st => st.items.forEach(i => marks.push([c.name, c.subject, st.name, st.student_id, i.category, i.title, i.mark, i.max, st.comment])));
+    const list = await roster(c);
+    check(await db.from('attendance').select('*').eq('class_id', c.id).order('day')).forEach(d => {
+      const p = list.find(e => e.student_id === d.student_id)?.profiles;
+      days.push([c.name, p?.full_name, p?.student_id, d.day, d.status, d.reason]);
+    });
+  }
+  const date = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lusaka' });
+  view.innerHTML = '<h2>Backup</h2><p>Download both files and keep them somewhere safe. They contain student records.</p>';
+  view.append(btn('Download marks', () => download(`marks-${date}.csv`, marks), false), btn('Download attendance', () => download(`attendance-${date}.csv`, days), false), btn('Back', more));
+}
+
+function help() {
+  const part = (title, text) => `<li><strong>${title}</strong><span>${text}</span></li>`;
+  view.innerHTML = '<h2>Help and privacy</h2><ul>' +
+    part('Joining a class', 'Ask your lecturer for the class code, then open Classes.') +
+    part('Exams', 'You have one attempt. Leaving the screen submits your saved answers. Check your battery and internet before you start.') +
+    part('Tests, quizzes and assignments', 'You can continue while time remains. Your answers save as you write.') +
+    part('What the app keeps', 'Your account details, class membership, attendance, answers, files and marks.') +
+    part('Who can see it', 'You, and the lecturers of the classes you join. The person who runs the app can also reach the database.') +
+    part('AI explanations', 'When you ask for one, your answers are sent to Google’s AI service. Do not put private details in your answers.') +
+    part('Problems', 'Contact your lecturer.') + '</ul>';
+  view.append(btn('Back', more));
+}
+
 function more() {
   const lect = me.role === 'lecturer';
   view.innerHTML = `<h2>More</h2><p>${h(me.full_name)}</p><div class="menu" id="items"></div><br><div class="menu" id="exit"></div>`;
@@ -374,6 +404,8 @@ function more() {
   item('items', 'cap', 'Results and reports', lect ? 'Class performance, PDF and CSV exports' : 'Your released results', lect ? reports : results);
   item('items', 'bell', 'Notifications', lect ? 'Enrolments, submissions and exam alerts' : 'New work, deadlines and results', alerts);
   item('items', 'person', 'My profile', 'Details, password and account', profileScreen);
+  if (lect) item('items', 'work', 'Download backup', 'All marks and attendance as spreadsheet files', backup);
+  item('items', 'people', 'Help and privacy', 'How to use the app and what it keeps', help);
   item('exit', 'out', 'Log out', '', logout);
 }
 

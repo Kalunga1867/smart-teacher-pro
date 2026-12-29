@@ -216,14 +216,15 @@ async function home() {
     <div class="stats"><div>${lect ? 'Students' : 'Classes'}<b>${lect ? students : cl.length}</b></div><div>${lect ? 'To mark' : 'Waiting for you'}<b>${lect ? toMark : work.length}</b></div></div>
     <div class="tiles"></div><h3>Exams and assignments</h3><ul></ul>`;
   view.querySelector('.hero').append(btn(lect ? '+ New class' : '+ Join class', classes));
-  const soon = () => say('Planner is not built yet.');
   [['people', 'Classes', classes], ['work', 'Assignments', () => workList(['assignment'], 'Assignments')], ['exam', 'Examinations', () => workList(['exam', 'test', 'quiz'], 'Exams and quizzes')],
-   ['book', lect ? 'Question bank' : 'Results', lect ? bank : results], ['plan', 'Planner', () => { soon(); scrollTo(0, 0); }], ['cap', 'Reports', lect ? reports : results]]
+   ['book', lect ? 'Question bank' : 'Results', lect ? bank : results], ['plan', lect ? 'Planner' : 'Alerts', lect ? planner : alerts], ['cap', 'Reports', lect ? reports : results]]
     .forEach(([i, t, fn]) => { const b = btn('', fn); b.innerHTML = icon(i) + t; view.querySelector('.tiles').append(b); });
   const ul = view.querySelector('ul');
   if (!work.length) ul.textContent = 'Nothing yet.';
   work.slice(0, 3).forEach(a => ul.append(row(a.title, `${a.classes.name}, ${a.kind}`, btn('Open', () => lect ? classScreen(a.classes, lect) : intro(a)))));
   bar();
+  const notes = await db.rpc('notifications');
+  if (notes.data?.length && view.querySelector('.hero')) view.querySelector('.hero').after(btn(`Notifications (${notes.data.length})`, alerts));
 }
 
 async function classes() {
@@ -431,6 +432,43 @@ async function myGrades(cl) {
   view.innerHTML = `<h2>My grades: ${h(c.name)}</h2><ul></ul>`;
   view.querySelector('ul').append(...list.map(st => report(c, st)));
   view.append(btn('Print or save as PDF', () => print()), btn('Back', () => classScreen(cl, false)));
+}
+
+async function alerts() {
+  const list = check(await db.rpc('notifications'));
+  page('Notifications', 'Nothing new.', list.map(n => row(n.title, n.info)));
+  view.append(btn('Back', home));
+}
+
+async function planner() {
+  const list = check(await db.from('classes').select('id, name, subject').order('name'));
+  page('Lesson planner', 'Create a class first.', list.map(c => row(c.name, c.subject || '', btn('Open plan', () => plan(c)))));
+  view.append(btn('Back', home));
+}
+
+async function plan(c) {
+  const list = check(await db.from('lessons').select('*').eq('class_id', c.id).order('day').order('start_time'));
+  const done = list.filter(l => l.covered).length;
+  let editing = null;
+  view.innerHTML = `<h2>${h(c.name)}</h2><p>Syllabus covered: ${list.length ? Math.round(done * 100 / list.length) : 0}% (${done} of ${list.length} topics)</p><ul></ul>
+    <form>${field('day', 'Date', 'date')}<label for="time">Time (optional)</label><input id="time" type="time">${field('topic', 'Topic')}
+    <label for="obj">Lesson objectives</label><textarea id="obj" rows="3"></textarea><label for="res">Resources (notes or a web link)</label><textarea id="res" rows="2"></textarea>
+    <button>Save lesson</button></form>`;
+  const set = (id, v) => { document.getElementById(id).value = v ?? ''; };
+  view.querySelector('ul').append(...list.map(l => {
+    const li = row(`${l.day} ${(l.start_time || '').slice(0, 5)}: ${l.topic}`, l.covered ? 'Covered' : 'Not yet covered',
+      btn(l.covered ? 'Mark as not covered' : 'Mark as covered', async () => { check(await db.from('lessons').update({ covered: !l.covered }).eq('id', l.id)); await plan(c); }),
+      btn('Edit', () => { editing = l.id; set('day', l.day); set('time', l.start_time?.slice(0, 5)); set('topic', l.topic); set('obj', l.objectives); set('res', l.resource); document.getElementById('topic').focus(); }),
+      btn('Delete', async () => { if (!await ask('Delete this lesson?', 'Delete')) return; check(await db.from('lessons').delete().eq('id', l.id)); await plan(c); }));
+    li.querySelector('span').insertAdjacentHTML('afterend', `<p style="white-space:pre-wrap">${h(l.objectives)}\n${h(l.resource)}</p>`);
+    return li;
+  }));
+  view.append(btn('Print scheme of work', () => print()), btn('Back', planner));
+  onSubmit(async () => {
+    const lesson = { class_id: c.id, day: val('day'), start_time: val('time') || null, topic: val('topic'), objectives: val('obj') || null, resource: val('res') || null };
+    check(editing ? await db.from('lessons').update(lesson).eq('id', editing) : await db.from('lessons').insert(lesson));
+    await plan(c);
+  });
 }
 
 async function classScreen(c, lect) {

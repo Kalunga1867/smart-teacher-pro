@@ -232,6 +232,7 @@ async function home() {
   say('');
   if (!session) return landing();
   await sendPending();
+  await db.rpc('close_left');
   document.body.className = '';
   me = check(await db.from('profiles').select('*').eq('id', session.user.id).maybeSingle());
   if (!me) return finishScreen(session.user);
@@ -278,7 +279,21 @@ async function workList(kinds, title) {
   const list = check(await db.from('assessments').select('*, classes(id, name, code)').in('kind', kinds));
   page(title, 'Nothing here yet. Open a class to add work.', list.map(a => row(a.title, a.classes.name, btn('Open', () => me.role === 'lecturer' ? classScreen(a.classes, true) : intro(a)))));
 }
-const kinds = { multiple_choice: 'Multiple choice', true_false: 'True or false', one_word: 'One word', fill_blank: 'Fill in the blank', essay: 'Essay' };
+const kinds = { multiple_choice: 'Multiple choice', true_false: 'True or false', one_word: 'One word', fill_blank: 'Fill in the blank', essay: 'Essay', short_answer: 'Short answer', matching: 'Matching' };
+const written = k => k === 'essay' || k === 'short_answer';
+function build(kind, text, ans) {
+  const lines = text.split('\n').map(x => x.trim()).filter(Boolean);
+  if (kind === 'matching') {
+    const pairs = lines.map(l => l.split('=').map(x => x.trim()));
+    if (pairs.length < 2 || pairs.some(p => p.length !== 2 || !p[0] || !p[1] || p[1].includes('|'))) throw new Error('For matching, write at least two lines like: term = meaning');
+    return { options: { left: pairs.map(p => p[0]), right: pairs.map(p => p[1]).sort() }, correct_answer: pairs.map(p => p[1]).join(' | ') };
+  }
+  const options = kind === 'multiple_choice' ? lines : kind === 'true_false' ? ['True', 'False'] : null;
+  if (options && !options.some(o => o.toLowerCase() === ans.toLowerCase())) throw new Error('The correct answer must match one of the choices.');
+  if (!written(kind) && !ans) throw new Error('Enter the correct answer.');
+  return { options, correct_answer: ans || null };
+}
+const optionText = q => q.kind === 'matching' ? q.options.left.map((l, i) => `${l} = ${q.correct_answer.split(' | ')[i]}`).join('\n') : (q.options || []).join('\n');
 const copyFields = q => ({ kind: q.kind, prompt: q.prompt, options: q.options, correct_answer: q.correct_answer, explanation: q.explanation, marks: q.marks });
 const loadBank = async () => check(await db.from('bank_questions').select('*').order('subject').order('topic').order('created_at'));
 const found = (list, text) => list.filter(q => `${q.subject} ${q.topic} ${q.difficulty} ${q.prompt}`.toLowerCase().includes(text.toLowerCase()));
@@ -300,19 +315,16 @@ function bankForm(q = {}) {
     <label for="difficulty">Difficulty</label><select id="difficulty"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select>
     <label for="type">Question type</label><select id="type">${Object.entries(kinds).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>
     <label for="q">Question</label><textarea id="q" rows="3" required></textarea>
-    <label for="opts">Choices, one per line (multiple choice only)</label><textarea id="opts" rows="4"></textarea>
+    <label for="opts">Choices, one per line. For matching: term = meaning</label><textarea id="opts" rows="4"></textarea>
     <label for="ans">Correct answer (empty for essay). Separate other accepted answers with |</label><input id="ans">
     <label for="why">Explanation</label><textarea id="why" rows="2"></textarea>
     ${field('marks', 'Marks', 'number')}<button>Save question</button></form>`;
-  const values = { subject: q.subject, topic: q.topic, difficulty: q.difficulty || 'medium', type: q.kind || 'multiple_choice', q: q.prompt, opts: q.options?.join('\n'), ans: q.correct_answer, why: q.explanation, marks: q.marks ?? 1 };
+  const values = { subject: q.subject, topic: q.topic, difficulty: q.difficulty || 'medium', type: q.kind || 'multiple_choice', q: q.prompt, opts: q.kind ? optionText(q) : '', ans: q.kind === 'matching' ? '' : q.correct_answer, why: q.explanation, marks: q.marks ?? 1 };
   Object.entries(values).forEach(([id, v]) => { document.getElementById(id).value = v ?? ''; });
   view.append(btn('Back', bank));
   onSubmit(async () => {
-    const kind = val('type'), ans = val('ans');
-    const options = kind === 'multiple_choice' ? val('opts').split('\n').map(x => x.trim()).filter(Boolean) : kind === 'true_false' ? ['True', 'False'] : null;
-    if (options && !options.some(o => o.toLowerCase() === ans.toLowerCase())) throw new Error('The correct answer must match one of the choices.');
-    if (kind !== 'essay' && !ans) throw new Error('Enter the correct answer.');
-    const data = { subject: val('subject'), topic: val('topic'), difficulty: val('difficulty'), kind, prompt: val('q'), options, correct_answer: ans || null, explanation: val('why') || null, marks: +val('marks') };
+    const kind = val('type'), made = build(kind, val('opts'), val('ans'));
+    const data = { subject: val('subject'), topic: val('topic'), difficulty: val('difficulty'), kind, prompt: val('q'), ...made, explanation: val('why') || null, marks: +val('marks') };
     check(q.id ? await db.from('bank_questions').update(data).eq('id', q.id) : await db.from('bank_questions').insert(data));
     await bank();
   });
@@ -603,9 +615,9 @@ async function classScreen(c, lect) {
 async function editor(c, a) {
   const qs = check(await db.from('questions').select('*').eq('assessment_id', a.id).order('position'));
   view.innerHTML = `<h2>${h(a.title)}</h2><ul></ul><form>
-    <label for="type">Question type</label><select id="type"><option value="multiple_choice">Multiple choice</option><option value="true_false">True or false</option><option value="one_word">Short answer (marked automatically if exact)</option><option value="fill_blank">Fill in the blank</option><option value="essay">Essay</option></select>
+    <label for="type">Question type</label><select id="type"><option value="multiple_choice">Multiple choice</option><option value="true_false">True or false</option><option value="one_word">Short answer (marked automatically if exact)</option><option value="fill_blank">Fill in the blank</option><option value="essay">Essay</option><option value="short_answer">Short answer</option><option value="matching">Matching</option></select>
     <label for="q">Question (show a blank as ____)</label><textarea id="q" rows="3" required></textarea>
-    <label for="opts">Choices, one per line (multiple choice only)</label><textarea id="opts" rows="4"></textarea>
+    <label for="opts">Choices, one per line. For matching: term = meaning</label><textarea id="opts" rows="4"></textarea>
     <label for="ans">Correct answer (empty for essay). Separate other accepted answers with |</label><input id="ans">
     <label for="why">Explanation shown after release</label><textarea id="why" rows="2"></textarea>
     ${field('marks', 'Marks', 'number')}
@@ -613,22 +625,18 @@ async function editor(c, a) {
   let editing = null;
   const set = (id, v) => { document.getElementById(id).value = v ?? ''; };
   qs.forEach((q, i) => view.querySelector('ul').append(row(`${i + 1}. ${q.prompt}`, `${q.marks} marks`,
-    btn('Edit', () => { editing = q.id; set('type', q.kind); set('q', q.prompt); set('opts', (q.options || []).join('\n')); set('ans', q.correct_answer); set('why', q.explanation); set('marks', q.marks); document.getElementById('q').focus(); }),
+    btn('Edit', () => { editing = q.id; set('type', q.kind); set('q', q.prompt); set('opts', optionText(q)); set('ans', q.kind === 'matching' ? '' : q.correct_answer); set('why', q.explanation); set('marks', q.marks); document.getElementById('q').focus(); }),
     btn('Save to bank', async () => { check(await db.from('bank_questions').insert({ ...copyFields(q), subject: c.subject })); say('Saved to the question bank.'); }),
     btn('Delete', async () => { if (!await ask('Delete this question?', 'Delete')) return; check(await db.from('questions').delete().eq('id', q.id)); await editor(c, a); }))));
-  view.append(btn('Add from question bank', () => pick(c, a)), btn('Publish to students', async () => {
+  view.append(btn('Draft questions with AI', () => aiForm(c, a)), btn('Add from question bank', () => pick(c, a)), btn('Publish to students', async () => {
     if (!qs.length) throw new Error('Add at least one question first.');
     if (!await ask('Publish now? You cannot change questions afterwards.', 'Publish')) return;
     check(await db.from('assessments').update({ published: true }).eq('id', a.id));
     await classScreen(c, true);
   }, false), btn('Back', () => classScreen(c, true)));
   onSubmit(async () => {
-    const kind = val('type'), ans = val('ans');
-    const options = kind === 'multiple_choice' ? val('opts').split('\n').map(x => x.trim()).filter(Boolean)
-      : kind === 'true_false' ? ['True', 'False'] : null;
-    if (options && !options.some(o => o.toLowerCase() === ans.toLowerCase())) throw new Error('The correct answer must match one of the choices.');
-    if (kind !== 'essay' && !ans) throw new Error('Enter the correct answer.');
-    const q = { assessment_id: a.id, kind, prompt: val('q'), options, correct_answer: ans || null, explanation: val('why') || null, marks: +val('marks') };
+    const kind = val('type'), made = build(kind, val('opts'), val('ans'));
+    const q = { assessment_id: a.id, kind, prompt: val('q'), ...made, explanation: val('why') || null, marks: +val('marks') };
     check(editing ? await db.from('questions').update(q).eq('id', editing)
       : await db.from('questions').insert({ ...q, position: Math.max(0, ...qs.map(x => x.position)) + 1 }));
     await editor(c, a);
@@ -651,7 +659,7 @@ function ask(text, yes) {
 
 async function sendPending() {
   const p = stored();
-  if (!p || !p.final) return;
+  if (!p || !(p.final || p.exam)) return;
   const r = await db.rpc('submit_attempt', { p_attempt: p.id, p_answers: p.answers });
   if (!r.error || r.error.message === 'Nothing to submit') localStorage.removeItem('stp_draft');
 }
@@ -661,7 +669,7 @@ async function intro(a) {
   const i = check(await db.rpc('exam_info', { p_assessment: a.id }));
   view.innerHTML = `<h2>${h(i.title)}</h2><p style="white-space:pre-wrap">${h(i.instructions || 'Answer all the questions.')}</p>
     <ul><li><strong>Total marks: ${i.total}</strong><span>${i.count} questions</span></li><li><strong>${a.kind === 'assignment' ? 'Deadline' : 'Duration: ' + i.duration_minutes + ' minutes'}</strong><span>${i.closes_at ? 'Closes ' + h(when(i.closes_at)) : ''}${i.opens_at ? ' Opens ' + h(when(i.opens_at)) : ''}</span></li></ul>
-    <p>${a.kind === 'assignment' ? 'Your work saves as you write. Submit before the deadline.' : 'The timer starts when you tap Start and keeps running if you leave. Your answers save as you write.'}</p>`;
+    <p>${a.kind === 'assignment' ? 'Your work saves as you write. Submit before the deadline.' : a.kind === 'exam' ? 'Warning: one attempt only. If you leave this screen, switch apps, lock the phone or take a call, your saved answers are submitted and you cannot return. Stay on this screen.' : 'The timer keeps running if you leave. Your answers save and you can continue while time remains.'}</p>`;
   view.append(btn(i.started ? 'Continue' : 'Start', () => take(a), false), btn('Back', home));
 }
 
@@ -701,21 +709,26 @@ async function filePicker(form, folder) {
 
 async function take(a) {
   const t = check(await db.rpc('start_attempt', { p_assessment: a.id }));
+  if (t.left) { localStorage.removeItem('stp_draft'); await home(); say('You left this exam, so your saved answers were submitted.'); return; }
   if (t.expired) { await home(); say('Time ran out. Your saved answers were submitted.'); return; }
   chrome(false);
   const old = stored(), answers = { ...t.draft, ...(old?.id === t.attempt_id ? old.answers : {}) };
   view.innerHTML = `<p id="timer"></p><p id="saved"></p><p id="warn" role="alert"></p><h2>${h(t.title)}</h2><p>${h(me.full_name)}, ${h(me.student_id)}. Total: ${t.questions.reduce((n, q) => n + +q.marks, 0)} marks.</p><p id="left"></p><form>` + (a.shuffle ? mix(t.questions) : t.questions).map((q, i) =>
     `<p><strong>${i + 1}. ${h(q.prompt)}</strong> (${q.marks} marks)</p>` +
-    (q.options ? `<select data-q="${q.id}"><option value="">Choose an answer</option>${(a.shuffle && q.kind === 'multiple_choice' ? mix(q.options) : q.options).map(o => `<option>${h(o)}</option>`).join('')}</select>`
+    (q.kind === 'matching' ? q.options.left.map(l => `<label>${h(l)}</label><select class="m" data-for="${q.id}"><option value="">Choose a match</option>${q.options.right.map(o => `<option>${h(o)}</option>`).join('')}</select>`).join('') + `<input type="hidden" data-q="${q.id}">` : q.options ? `<select data-q="${q.id}"><option value="">Choose an answer</option>${(a.shuffle && q.kind === 'multiple_choice' ? mix(q.options) : q.options).map(o => `<option>${h(o)}</option>`).join('')}</select>`
       : `<textarea data-q="${q.id}" rows="${q.kind === 'essay' ? 8 : 2}" autocomplete="off"></textarea>`)).join('') +
     '<button>Submit</button></form>';
   const form = view.querySelector('form'), boxes = [...form.querySelectorAll('[data-q]')];
   boxes.forEach(x => x.value = answers[x.dataset.q] ?? '');
+  boxes.filter(x => x.type === 'hidden').forEach(box => {
+    const parts = [...form.querySelectorAll(`[data-for="${box.dataset.q}"]`)], old = box.value.split(' | ');
+    parts.forEach((m, i) => { m.value = old[i] || ''; m.oninput = () => { box.value = parts.some(p => p.value) ? parts.map(p => p.value || '-').join(' | ') : ''; }; });
+  });
   const task = a.kind === 'assignment';
-  if (!task) ['copy', 'cut', 'paste', 'drop', 'contextmenu'].forEach(e => form.addEventListener(e, x => x.preventDefault()));
+  ['copy', 'cut', 'paste', 'drop', 'contextmenu'].forEach(e => form.addEventListener(e, x => x.preventDefault()));
   const note = text => { const el = document.getElementById('saved'); if (el) el.textContent = text; };
   const collect = () => Object.fromEntries(boxes.map(x => [x.dataset.q, x.value]));
-  const keep = final => localStorage.setItem('stp_draft', JSON.stringify({ id: t.attempt_id, answers: collect(), final }));
+  const keep = final => localStorage.setItem('stp_draft', JSON.stringify({ id: t.attempt_id, answers: collect(), final, exam: a.kind === 'exam' }));
   let dirty = true, done = false, clock, syncing;
   const sync = async () => {
     if (!dirty || done) return; dirty = false;
@@ -723,11 +736,11 @@ async function take(a) {
     if (r.error) dirty = true;
     note(r.error ? 'Saved on this phone. Waiting for internet.' : 'Saved');
   };
-  form.addEventListener('beforeinput', e => { if (!task && /Paste|Drop/.test(e.inputType)) e.preventDefault(); });
+  form.addEventListener('beforeinput', e => { if (/Paste|Drop/.test(e.inputType)) e.preventDefault(); });
   const unanswered = () => { const u = boxes.map((x, i) => x.value.trim() ? 0 : i + 1).filter(Boolean); document.getElementById('left').textContent = u.length ? 'Unanswered: ' + u.join(', ') : 'All questions answered.'; return u.length; };
   unanswered();
   form.oninput = () => { unanswered(); dirty = true; keep(false); note('Saving…'); };
-  const left = () => { if (document.hidden) sync(); };
+  const left = () => { if (document.hidden) { if (a.kind === 'exam') finish(); else sync(); } };
   const end = t.seconds_left === null ? Infinity : Date.now() + t.seconds_left * 1000;
   if (a.allow_files) await filePicker(form, `${a.id}/${me.id}`);
   const finish = async () => {
@@ -796,14 +809,47 @@ async function results() {
   const list = check(await db.rpc('my_results'));
   view.innerHTML = '<h2>My results</h2><ul></ul>';
   const ul = view.querySelector('ul');
-  if (!list.length) ul.textContent = 'No results have been released yet.';
+  if (!list.length) ul.textContent = 'You have not submitted any work yet.';
   list.forEach(r => {
-    const li = row(r.title, `Score ${r.score} out of ${r.out_of}`);
-    (r.answers || []).forEach(n => li.insertAdjacentHTML('beforeend',
-      `<p>Question ${n.number}: ${n.marks ?? 'not marked'} marks<br>Your answer: ${h(n.your_answer || 'none')}<br>${h(n.feedback)} ${h(n.explanation)}</p>`));
+    const li = row(r.title, r.released ? `Score ${r.score} out of ${r.out_of}` : 'Submitted. Waiting for your lecturer to release results.');
+    (r.answers || []).forEach(n => {
+      if (!r.released && !n.waiting) return;
+      li.insertAdjacentHTML('beforeend', `<p><b>Question ${n.number}: ${n.waiting ? 'waiting for marking' : n.marks + ' marks'}</b><br>Your answer: ${h(n.your_answer || 'none')}${r.released ? `<br>${h(n.feedback)} ${h(n.explanation)}` : ''}${n.ai ? `<br>AI explanation: ${h(n.ai)}` : ''}</p>`);
+    });
+    if (r.released && (r.answers || []).some(n => !n.ai && !n.waiting)) li.append(btn('Explain the correct answers (AI)', async () => { await ai({ action: 'explain', attempt_id: r.attempt_id }); await results(); }));
     ul.append(li);
   });
   view.append(btn('Back', home));
+}
+
+async function ai(body) {
+  const { data, error } = await db.functions.invoke('ai', { body });
+  if (error) throw new Error((await error.context?.json?.().catch(() => null))?.error || 'The AI service could not be reached.');
+  return data;
+}
+
+function aiForm(c, a) {
+  view.innerHTML = `<h2>Draft questions with AI</h2><form><label for="notes">Topic or notes (no student names)</label><textarea id="notes" rows="6" required></textarea>
+    ${field('count', 'Number of questions (up to 20)', 'number')}<label for="level">Difficulty</label><select id="level"><option>easy</option><option selected>medium</option><option>hard</option></select>
+    <label for="type">Type</label><select id="type">${Object.entries(kinds).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>
+    <button>Draft questions</button></form>`;
+  view.append(btn('Back', () => editor(c, a)));
+  onSubmit(async () => {
+    const kind = val('type');
+    const { questions } = await ai({ action: 'generate', notes: val('notes'), count: val('count'), difficulty: val('level'), type: kind });
+    const have = check(await db.from('questions').select('position').eq('assessment_id', a.id));
+    let next = Math.max(0, ...have.map(x => x.position));
+    const rows = [];
+    questions.forEach(q => {
+      try {
+        const made = build(kind, kind === 'matching' ? (q.pairs || []).map(p => p.join(' = ')).join('\n') : (q.options || []).join('\n'), String(q.answer ?? ''));
+        rows.push({ assessment_id: a.id, kind, prompt: q.prompt, ...made, explanation: q.explanation || null, marks: Number(q.marks) || 1, position: ++next });
+      } catch { /* skip a badly formed draft */ }
+    });
+    if (!rows.length) throw new Error('The AI reply could not be used. Try again.');
+    check(await db.from('questions').insert(rows));
+    await editor(c, a); say(`${rows.length} questions drafted. Check each one before publishing.`);
+  });
 }
 
 (async () => {

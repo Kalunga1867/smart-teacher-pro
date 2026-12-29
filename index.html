@@ -48,6 +48,7 @@ button.pick.first{background:#fff;color:#14503a}
 nav{position:fixed;left:12px;right:12px;bottom:12px;max-width:456px;margin:auto;display:flex;background:var(--card);border:1px solid var(--line);border-radius:26px;padding:6px}
 nav button{margin:0;padding:6px 0;background:none;border:0;font-size:12px;display:grid;justify-items:center}
 [hidden]{display:none!important}
+@media print{:root{--bg:#fff;--card:#fff;--ink:#000;--soft:#333;--line:#999}header,nav,button,form,#msg{display:none!important}main{max-width:none}li{break-inside:avoid}}
 </style>
 </head>
 <body>
@@ -337,6 +338,101 @@ async function myAttendance(c) {
   view.append(btn('Back', () => classScreen(c, false)));
 }
 
+const cats = ['assignment', 'test', 'exam', 'coursework', 'practical', 'project'];
+const cap = t => t[0].toUpperCase() + t.slice(1);
+const bandList = c => c.bands.split(',').map(x => x.split(':')).map(([g, m]) => [g.trim(), Number(m)]).sort((a, b) => b[1] - a[1]);
+// Weighted total over the categories that have work; missing marks count as zero
+function grade(c, st) {
+  let total = 0, weight = 0;
+  const parts = {};
+  cats.forEach(k => {
+    const items = st.items.filter(i => i.category === k && i.max > 0);
+    if (!items.length) return;
+    const pc = items.reduce((n, i) => n + Number(i.mark || 0), 0) * 100 / items.reduce((n, i) => n + Number(i.max), 0);
+    parts[k] = Math.round(pc * 10) / 10;
+    const w = Number(c.weights[k] || 0); total += pc * w; weight += w;
+  });
+  if (!weight) return { parts, total: null, letter: '-', result: 'No weighted marks yet' };
+  const t = Math.round(total * 10 / weight) / 10;
+  return { parts, total: t, letter: bandList(c).find(b => t >= b[1])?.[0] || '-', result: t >= c.pass_mark ? 'Pass' : 'Fail' };
+}
+function report(c, st) {
+  const g = grade(c, st);
+  const li = row(`${st.name} (${st.student_id})`, `${g.total === null ? '' : `Total ${g.total}%. Grade ${g.letter}. `}${g.result}`);
+  li.insertAdjacentHTML('beforeend', st.items.map(i => `<p>${cap(i.category)}: ${h(i.title)}: ${i.mark ?? 'no mark'} / ${i.max ?? 0}${i.pending ? ' (marking not finished)' : ''}</p>`).join('') +
+    Object.entries(g.parts).map(([k, v]) => `<p><b>${cap(k)} average: ${v}%</b></p>`).join('') + (st.comment ? `<p>Lecturer comment: ${h(st.comment)}</p>` : ''));
+  return li;
+}
+const loadClass = async id => check(await db.from('classes').select('*').eq('id', id).single());
+
+async function gradebook(cl) {
+  const c = await loadClass(cl.id);
+  const list = check(await db.rpc('gradebook', { p_class: c.id }));
+  const totals = list.map(st => grade(c, st).total).filter(t => t !== null);
+  view.innerHTML = `<h2>Gradebook: ${h(c.name)}</h2><p>${h(c.subject)}. Class average: ${totals.length ? Math.round(totals.reduce((a, b) => a + b, 0) * 10 / totals.length) / 10 + '%' : 'none yet'}</p><ul></ul>`;
+  const ul = view.querySelector('ul');
+  list.forEach(st => { const li = report(c, st); li.append(btn('Comment', () => comment(c, st))); ul.append(li); });
+  view.append(btn('Record marks (practical, project, coursework)', () => records(c), false), btn('Grading settings', () => settings(c)),
+    btn('Download for Excel', () => download('gradebook.csv', [['Name', 'Student ID', 'Subject', ...cats.map(k => cap(k) + ' %'), 'Total %', 'Grade', 'Result', 'Comment'],
+      ...list.map(st => { const g = grade(c, st); return [st.name, st.student_id, c.subject, ...cats.map(k => g.parts[k]), g.total, g.letter, g.result, st.comment]; })])),
+    btn('Print or save as PDF', () => print()),
+    btn(c.grades_released ? 'Hide grades from students' : 'Publish grades to students', async () => {
+      if (!await ask(c.grades_released ? 'Hide the grades?' : 'Students will see their marks, including ones not yet released under each exam.', 'Yes')) return;
+      check(await db.from('classes').update({ grades_released: !c.grades_released }).eq('id', c.id)); await gradebook(c);
+    }), btn('Back', () => classScreen(cl, true)));
+}
+
+function comment(c, st) {
+  view.innerHTML = `<h2>${h(st.name)}</h2><form><label for="com">Comment</label><textarea id="com" rows="4">${h(st.comment)}</textarea><button>Save comment</button></form>`;
+  view.append(btn('Back', () => gradebook(c)));
+  onSubmit(async () => { check(await db.from('grade_comments').upsert({ class_id: c.id, student_id: st.id, comment: val('com') })); await gradebook(c); });
+}
+
+async function records(c) {
+  const items = check(await db.from('grade_items').select('*').eq('class_id', c.id).order('created_at'));
+  view.innerHTML = `<h2>Record marks</h2><form><label for="cat">Type</label><select id="cat">${cats.map(k => `<option value="${k}">${cap(k)}</option>`).join('')}</select>
+    ${field('title', 'Title')}${field('max', 'Total marks', 'number')}<button>Add column</button></form><ul></ul>`;
+  view.querySelector('ul').append(...items.map(i => row(i.title, `${cap(i.category)}, out of ${i.max_mark}`, btn('Enter marks', () => entry(c, i), false),
+    btn('Delete', async () => { if (!await ask('Delete this and its marks?', 'Delete')) return; check(await db.from('grade_items').delete().eq('id', i.id)); await records(c); }))));
+  view.append(btn('Back', () => gradebook(c)));
+  onSubmit(async () => { check(await db.from('grade_items').insert({ class_id: c.id, category: val('cat'), title: val('title'), max_mark: +val('max') })); await records(c); });
+}
+
+async function entry(c, item) {
+  const list = await roster(c);
+  const marks = check(await db.from('grade_marks').select('*').eq('item_id', item.id));
+  view.innerHTML = `<h2>${h(item.title)}</h2><form>${list.map((e, i) => `<label for="m${i}">${h(e.profiles.full_name)} (out of ${item.max_mark})</label><input id="m${i}" type="number" step="any" min="0" max="${item.max_mark}" value="${marks.find(m => m.student_id === e.student_id)?.mark ?? ''}">`).join('')}<button>Save marks</button></form>`;
+  view.append(btn('Back', () => records(c)));
+  onSubmit(async () => {
+    const rows = list.map((e, i) => ({ item_id: item.id, student_id: e.student_id, mark: val('m' + i) })).filter(r => r.mark !== '');
+    if (rows.length) check(await db.from('grade_marks').upsert(rows));
+    await records(c); say('Marks saved.');
+  });
+}
+
+function settings(c) {
+  view.innerHTML = `<h2>Grading settings</h2><form>${cats.map(k => field('w_' + k, cap(k) + ' weight %', 'number')).join('')}
+    ${field('bands', 'Grades and lowest mark, e.g. A:75, B:65, F:0')}${field('pass_mark', 'Pass mark %', 'number')}<button>Save settings</button></form>`;
+  cats.forEach(k => { const e = document.getElementById('w_' + k); e.value = c.weights[k] ?? 0; e.min = 0; });
+  document.getElementById('bands').value = c.bands; document.getElementById('pass_mark').value = c.pass_mark;
+  view.append(btn('Back', () => gradebook(c)));
+  onSubmit(async () => {
+    const weights = Object.fromEntries(cats.map(k => [k, +val('w_' + k)]));
+    if (Object.values(weights).reduce((a, b) => a + b, 0) !== 100) throw new Error('The weights must add up to 100.');
+    if (bandList({ bands: val('bands') }).some(([g, m]) => !g || Number.isNaN(m))) throw new Error('Write grades like A:75, B:65.');
+    check(await db.from('classes').update({ weights, bands: val('bands'), pass_mark: +val('pass_mark') }).eq('id', c.id));
+    await gradebook(c);
+  });
+}
+
+async function myGrades(cl) {
+  const c = await loadClass(cl.id);
+  const list = check(await db.rpc('gradebook', { p_class: c.id }));
+  view.innerHTML = `<h2>My grades: ${h(c.name)}</h2><ul></ul>`;
+  view.querySelector('ul').append(...list.map(st => report(c, st)));
+  view.append(btn('Print or save as PDF', () => print()), btn('Back', () => classScreen(cl, false)));
+}
+
 async function classScreen(c, lect) {
   const items = check(await db.from('assessments').select('*, questions(count)').eq('class_id', c.id).order('created_at'));
   view.innerHTML = `<h2>${h(c.name)}</h2>` + (lect ? `<form>
@@ -351,8 +447,8 @@ async function classScreen(c, lect) {
     list.append(row(a.title, `${info}. ${a.published ? 'Published' : 'Draft'}`,
       a.published ? btn('Mark and release', () => marking(c, a)) : btn('Add questions and publish', () => editor(c, a))));
   });
-  if (lect) view.append(btn('Attendance register', () => register(c)), btn('Students and attendance report', () => students(c)));
-  else view.append(btn('My attendance', () => myAttendance(c)));
+  if (lect) view.append(btn('Gradebook and reports', () => gradebook(c)), btn('Attendance register', () => register(c)), btn('Students and attendance report', () => students(c)));
+  else view.append(btn('My grades', () => myGrades(c)), btn('My attendance', () => myAttendance(c)));
   view.append(btn('Back', home));
   if (lect) onSubmit(async () => {
     if (val('kind') === 'assignment' && !val('closes')) throw new Error('Set the deadline in the Closes box.');

@@ -130,7 +130,15 @@ function authScreen() {
   view.append(btn('Back', landing));
   onSubmit(async () => {
     const email = val('email'), password = pw('pass');
-    if (!up) { check(await db.auth.signInWithPassword({ email, password })); return home(); }
+    if (!up) {
+      const { user } = check(await db.auth.signInWithPassword({ email, password }));
+      const p = check(await db.from('profiles').select('role').eq('id', user.id).maybeSingle());
+      if (p && p.role !== role) {
+        await db.auth.signOut({ scope: 'local' });
+        throw new Error(`This is a ${p.role} account. Tap Back and use ${p.role === 'lecturer' ? 'Lecturer' : 'Student'} sign in.`);
+      }
+      return home();
+    }
     if (password !== pw('pass2')) throw new Error('The two passwords do not match.');
     const profile = { role, full_name: val('full_name'), invite: s ? null : val('invite'), ...read(extra[role]) };
     const data = check(await db.auth.signUp({ email, password, options: { data: profile } }));

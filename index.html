@@ -771,6 +771,7 @@ function ask(text, yes) {
 async function sendPending() {
   const p = stored();
   if (!p || !(p.final || p.exam)) return;
+  if (p.exam && p.reason) await db.rpc('record_exit', { p_attempt: p.id, p_reason: p.reason, p_warnings: p.warnings || 0 });
   const r = await db.rpc('submit_attempt', { p_attempt: p.id, p_answers: p.answers });
   if (!r.error || r.error.message === 'Nothing to submit') localStorage.removeItem('stp_draft');
 }
@@ -780,7 +781,7 @@ async function intro(a) {
   const i = check(await db.rpc('exam_info', { p_assessment: a.id }));
   view.innerHTML = `<h2>${h(i.title)}</h2><p style="white-space:pre-wrap">${h(i.instructions || 'Answer all the questions.')}</p>
     <ul><li><strong>Total marks: ${i.total}</strong><span>${i.count} questions</span></li><li><strong>${a.kind === 'assignment' ? 'Deadline' : 'Duration: ' + i.duration_minutes + ' minutes'}</strong><span>${i.closes_at ? 'Closes ' + h(when(i.closes_at)) : ''}${i.opens_at ? ' Opens ' + h(when(i.opens_at)) : ''}</span></li></ul>
-    <p>${a.kind === 'assignment' ? 'Your work saves as you write. Submit before the deadline.' : a.kind === 'exam' ? 'Warning: one attempt only. If you leave this screen, switch apps, lock the phone or take a call, your saved answers are submitted and you cannot return. Stay on this screen.' : 'The timer keeps running if you leave. Your answers save and you can continue while time remains.'}</p>`;
+    <p>${a.kind === 'assignment' ? 'Your work saves as you write. Submit before the deadline.' : a.kind === 'exam' ? 'Warning: one attempt only. If you leave this screen, switch apps, lock the phone or take a call, your saved answers are submitted and you cannot return. Pulling down the notification panel or using a floating window gives one warning with 5 seconds to return. The second time, the exam is submitted. Split screen submits it. Turn on Do Not Disturb first.' : 'The timer keeps running if you leave. Your answers save and you can continue while time remains.'}</p>`;
   view.append(btn(i.started ? 'Continue' : 'Start', () => take(a), false), btn('Back', home));
 }
 
@@ -818,13 +819,17 @@ async function filePicker(form, folder) {
   await show();
 }
 
+const reasons = { student: 'Submitted by the student', time: 'Time ran out', left: 'Left the exam screen', second: 'Lost focus a second time', away: 'Stayed away over 5 seconds', split: 'Split screen', reopened: 'Closed and opened again' };
+
 async function take(a) {
+  const exam = a.kind === 'exam';
+  if (exam && matchMedia('(pointer: coarse)').matches && innerWidth * innerHeight < screen.width * screen.height * 0.55) { say('Close split screen or the floating window before you start.'); return; }
   const t = check(await db.rpc('start_attempt', { p_assessment: a.id }));
-  if (t.left) { localStorage.removeItem('stp_draft'); await home(); say('You left this exam, so your saved answers were submitted.'); return; }
+  if (t.left) { await db.rpc('record_exit', { p_attempt: t.attempt_id, p_reason: 'reopened', p_warnings: 0 }); localStorage.removeItem('stp_draft'); await home(); say('You left this exam, so your saved answers were submitted.'); return; }
   if (t.expired) { await home(); say('Time ran out. Your saved answers were submitted.'); return; }
   chrome(false);
   const old = stored(), answers = { ...t.draft, ...(old?.id === t.attempt_id ? old.answers : {}) };
-  view.innerHTML = `<p id="timer"></p><p id="saved"></p><p id="warn" role="alert"></p><h2>${h(t.title)}</h2><p>${h(me.full_name)}, ${h(me.student_id)}. Total: ${t.questions.reduce((n, q) => n + +q.marks, 0)} marks.</p><p id="left"></p><form>` + (a.shuffle ? mix(t.questions) : t.questions).map((q, i) =>
+  view.innerHTML = `<p id="timer"></p><p id="saved"></p><p id="warn" role="alert"></p><p id="focus" role="alert" style="color:var(--chalk);font-weight:700"></p><h2>${h(t.title)}</h2><p>${h(me.full_name)}, ${h(me.student_id)}. Total: ${t.questions.reduce((n, q) => n + +q.marks, 0)} marks.</p><p id="left"></p><form>` + (a.shuffle ? mix(t.questions) : t.questions).map((q, i) =>
     `<p><strong>${i + 1}. ${h(q.prompt)}</strong> (${q.marks} marks)</p>` +
     (q.kind === 'matching' ? q.options.left.map(l => `<label>${h(l)}</label><select class="m" data-for="${q.id}"><option value="">Choose a match</option>${q.options.right.map(o => `<option>${h(o)}</option>`).join('')}</select>`).join('') + `<input type="hidden" data-q="${q.id}">` : q.options ? `<select data-q="${q.id}"><option value="">Choose an answer</option>${(a.shuffle && q.kind === 'multiple_choice' ? mix(q.options) : q.options).map(o => `<option>${h(o)}</option>`).join('')}</select>`
       : `<textarea data-q="${q.id}" rows="${q.kind === 'essay' ? 8 : 2}" autocomplete="off"></textarea>`)).join('') +
@@ -839,8 +844,8 @@ async function take(a) {
   ['copy', 'cut', 'paste', 'drop', 'contextmenu'].forEach(e => form.addEventListener(e, x => x.preventDefault()));
   const note = text => { const el = document.getElementById('saved'); if (el) el.textContent = text; };
   const collect = () => Object.fromEntries(boxes.map(x => [x.dataset.q, x.value]));
-  const keep = final => localStorage.setItem('stp_draft', JSON.stringify({ id: t.attempt_id, answers: collect(), final, exam: a.kind === 'exam' }));
-  let dirty = true, done = false, clock, syncing;
+  const keep = final => localStorage.setItem('stp_draft', JSON.stringify({ id: t.attempt_id, answers: collect(), final, exam, reason, warnings }));
+  let dirty = true, done = false, clock, syncing, reason = null, warnings = 0, away, awayAt = 0;
   const sync = async () => {
     if (!dirty || done) return; dirty = false;
     const r = await db.rpc('save_draft', { p_attempt: t.attempt_id, p_answers: collect() });
@@ -851,12 +856,32 @@ async function take(a) {
   const unanswered = () => { const u = boxes.map((x, i) => x.value.trim() ? 0 : i + 1).filter(Boolean); document.getElementById('left').textContent = u.length ? 'Unanswered: ' + u.join(', ') : 'All questions answered.'; return u.length; };
   unanswered();
   form.oninput = () => { unanswered(); dirty = true; keep(false); note('Saving…'); };
-  const left = () => { if (document.hidden) { if (a.kind === 'exam') finish(); else sync(); } };
+  const left = () => { if (document.hidden) { if (exam) finish('left'); else sync(); } };
+  // Notification panel or floating window: one warning, then submit
+  const blurred = () => {
+    if (done || document.hidden || awayAt) return;
+    if (++warnings > 1) return finish('second');
+    awayAt = Date.now(); keep(false);
+    let sec = 5;
+    const show = () => { document.getElementById('focus').textContent = `Warning: return to the exam within ${sec} seconds, or it will be submitted.`; };
+    show();
+    away = setInterval(() => { if (--sec <= 0) finish('away'); else show(); }, 1000);
+    db.rpc('record_exit', { p_attempt: t.attempt_id, p_reason: null, p_warnings: warnings }).then(() => {});
+  };
+  const focused = () => {
+    if (done || !awayAt) return;
+    if (Date.now() - awayAt >= 5000) return finish('away');
+    clearInterval(away); awayAt = 0;
+    document.getElementById('focus').textContent = 'Warning given. Next time your exam is submitted.';
+  };
+  const size = innerWidth * innerHeight;
+  const resized = () => { if (innerWidth * innerHeight < size * 0.65) finish('split'); };
+  const watch = on => { const f = on ? addEventListener : removeEventListener; f('blur', blurred); f('focus', focused); f('resize', resized); };
   const end = t.seconds_left === null ? Infinity : Date.now() + t.seconds_left * 1000;
   if (a.allow_files) await filePicker(form, `${a.id}/${me.id}`);
-  const finish = async () => {
-    if (done) return; done = true; keep(true);
-    clearInterval(clock); clearInterval(syncing); document.removeEventListener('visibilitychange', left);
+  const finish = async why => {
+    if (done) return; done = true; reason = why; keep(true);
+    watch(false); clearInterval(away); clearInterval(clock); clearInterval(syncing); document.removeEventListener('visibilitychange', left);
     view.innerHTML = '<p>Sending your answers…</p>';
     await sendPending();
     view.innerHTML = `<p>${stored() ? 'Your answers are saved on this phone. Connect to the internet and tap Continue.' : 'Submitted. Your lecturer will release the results.'}</p>`;
@@ -866,14 +891,15 @@ async function take(a) {
     const el = document.getElementById('timer');
     if (!el) { clearInterval(clock); clearInterval(syncing); return; }
     const n = Math.max(0, Math.round((end - Date.now()) / 1000));
-    if (task) { el.textContent = 'Due ' + when(a.closes_at); if (!n) finish(); return; }
+    if (task) { el.textContent = 'Due ' + when(a.closes_at); if (!n) finish('time'); return; }
     el.textContent = `Time left ${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
     if (n <= 300) document.getElementById('warn').textContent = n <= 60 ? 'Less than one minute left.' : 'Less than five minutes left.';
-    if (!n) finish();
+    if (!n) finish('time');
   };
   keep(false); clock = setInterval(tick, 1000); syncing = setInterval(sync, 4000); tick();
   document.addEventListener('visibilitychange', left);
-  form.onsubmit = async e => { e.preventDefault(); const u = unanswered(); if (await ask(`${u ? u + ' unanswered. ' : ''}Submit your answers? You cannot change them afterwards.`, 'Yes, submit')) finish(); };
+  form.onsubmit = async e => { e.preventDefault(); const u = unanswered(); if (await ask(`${u ? u + ' unanswered. ' : ''}Submit your answers? You cannot change them afterwards.`, 'Yes, submit')) finish('student'); };
+  if (exam) watch(true);
 }
 
 async function marking(c, a) {
@@ -887,7 +913,7 @@ async function marking(c, a) {
     const t = tries.find(x => x.student_id === e.student_id);
     const f = document.createElement('form');
     const ans = (t?.answers || []).sort((x, y) => x.questions.position - y.questions.position);
-    const status = !t ? 'Not started' : t.submitted_at ? `Submitted ${when(t.submitted_at)}. Score ${t.score}${t.late ? ', late' : ''}` : `Writing. Started ${when(t.started_at)}`;
+    const status = !t ? 'Not started' : t.submitted_at ? `Submitted ${when(t.submitted_at)}. Score ${t.score}${t.late ? ', late' : ''}${a.kind === 'exam' ? `. ${reasons[t.end_reason] || 'Reason not recorded'}. Warnings: ${t.warnings}` : ''}` : `Writing. Started ${when(t.started_at)}`;
     f.innerHTML = `<h3>${h(e.profiles.full_name)} (${h(e.profiles.student_id)})</h3><p>${h(status)}</p>` +
       ans.map((n, i) => `<p><strong>${h(n.questions.prompt)}</strong><br>${h(n.response || 'No answer')}${n.questions.correct_answer ? `<br><small>Correct: ${h(n.questions.correct_answer)}</small>` : ''}</p>
       <input type="number" step="any" min="0" max="${n.questions.marks}" value="${n.marks_awarded ?? ''}" placeholder="Marks out of ${n.questions.marks}" data-m="${i}">

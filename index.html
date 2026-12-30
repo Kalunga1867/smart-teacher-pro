@@ -322,7 +322,7 @@ async function onlineHome() {
   if (!me) return finishScreen(session.user);
   const lect = me.role === 'lecturer';
   document.getElementById('who').textContent = [me.institutions?.name, `${lect ? 'Lecturer' : 'Student'}: ${me.full_name}`].filter(Boolean).join(' · ');
-  const cl = check(await db.from('classes').select('id, enrolments(student_id)'));
+  const cl = check(await db.from('classes').select('id, enrolments(student_id)').eq('archived', false));
   const work = check(await db.from('assessments').select('*, classes(id, name, code)').order('created_at', { ascending: false }));
   const students = new Set(cl.flatMap(c => c.enrolments.map(e => e.student_id))).size;
   const toMark = lect ? new Set(check(await db.from('answers').select('attempt_id').is('marks_awarded', null)).map(x => x.attempt_id)).size : 0;
@@ -343,11 +343,12 @@ async function onlineHome() {
 
 async function classes() {
   const lect = me.role === 'lecturer';
-  const list = check(await db.from('classes').select('id, name, subject, code, enrolments(count)').order('created_at'));
+  const list = check(await db.from('classes').select('id, name, subject, code, enrolments(count)').eq('archived', false).order('created_at'));
   view.innerHTML = `<h2>Classes</h2><form>${field('new', lect ? 'New class name' : 'Class code')}${lect ? field('subject', 'Subject or course') : ''}<button>${lect ? 'Create class' : 'Join class'}</button></form><ul></ul>`;
   const ul = view.querySelector('ul');
   if (!list.length) ul.textContent = lect ? 'No classes yet.' : 'No classes yet. Ask your lecturer for the class code.';
   list.forEach(c => ul.append(row(c.subject ? `${c.name}: ${c.subject}` : c.name, lect ? `Class code: ${c.code}. Students: ${c.enrolments[0]?.count ?? 0}` : 'Joined', btn('Open', () => classScreen(c, lect)))));
+  if (lect) view.append(btn('Archived classes', archivedClasses));
   onSubmit(async () => {
     check(lect ? await db.from('classes').insert({ name: val('new'), subject: val('subject') }) : await db.rpc('join_class', { p_code: val('new') }));
     await classes();
@@ -556,12 +557,19 @@ async function students(c) {
     const q = val('find').toLowerCase();
     ul.replaceChildren(...data.filter(d => `${d.full_name} ${d.student_id}`.toLowerCase().includes(q)).map(d =>
       row(`${d.full_name} (${d.student_id})`, `${[d.programme, d.class_group, d.email].filter(Boolean).join(', ')}. Attendance: ${summary(d.r)}`,
-        btn('Remove from class', async () => {
-          if (!await ask(`Remove ${d.full_name}? Their attendance in this class is erased.`, 'Remove')) return;
+        btn('Remove and block', async () => {
+          if (!await ask(`Remove ${d.full_name}? They cannot rejoin until you unblock them. Their attendance in this class is erased.`, 'Remove and block')) return;
+          check(await db.from('class_blocks').upsert({ class_id: c.id, student_id: d.id }));
           check(await db.from('enrolments').delete().eq('class_id', c.id).eq('student_id', d.id)); await students(c);
         }))));
   };
   document.getElementById('find').oninput = show; show();
+  const blocked = check(await db.from('class_blocks').select('student_id, profiles(full_name, student_id)').eq('class_id', c.id));
+  if (blocked.length) {
+    const box = document.createElement('ul');
+    box.append(...blocked.map(b => row(`${b.profiles.full_name} (${b.profiles.student_id})`, 'Blocked', btn('Unblock', async () => { check(await db.from('class_blocks').delete().eq('class_id', c.id).eq('student_id', b.student_id)); await students(c); }))));
+    view.append(box);
+  }
   view.append(btn('Download list for Excel', () => download('students.csv', [['Name', 'Student ID', 'Email', 'Programme', 'Group', 'Present', 'Late', 'Absent', 'Excused', 'Attendance %'],
     ...data.map(d => [d.full_name, d.student_id, d.email, d.programme, d.class_group, d.r.p, d.r.l, d.r.ab, d.r.ex, d.r.pc])]), false), btn('Back', () => classScreen(c, true)));
 }
@@ -706,6 +714,62 @@ async function plan(c) {
   });
 }
 
+async function manageClass(cl) {
+  const c = await loadClass(cl.id);
+  view.innerHTML = `<h2>Edit class</h2><p>Class code: ${h(c.code)}</p><form>${field('cname', 'Class name')}${field('csubject', 'Subject or course')}<button>Save changes</button></form>`;
+  document.getElementById('cname').value = c.name;
+  document.getElementById('csubject').value = c.subject || '';
+  view.append(
+    btn('Get a new class code', async () => {
+      if (!await ask('The old code will stop working. Students already in the class stay.', 'New code')) return;
+      const code = crypto.randomUUID().slice(0, 6).toUpperCase();
+      check(await db.from('classes').update({ code }).eq('id', c.id)); await manageClass(c);
+    }),
+    btn(c.archived ? 'Restore class' : 'Archive class', async () => {
+      if (!c.archived && !await ask('Archive this class? It is hidden and closed to new students. Records are kept.', 'Archive')) return;
+      check(await db.from('classes').update({ archived: !c.archived }).eq('id', c.id)); await classes();
+    }),
+    btn('Delete class', async () => {
+      if (!await ask(`Delete ${c.name}? Its lessons and unused work are erased. A class with student work, marks or attendance cannot be deleted. Archive it instead.`, 'Delete')) return;
+      check(await db.from('classes').delete().eq('id', c.id)); await classes(); say('Class deleted.');
+    }),
+    btn('Back', () => classScreen(c, true)));
+  onSubmit(async () => {
+    const name = val('cname');
+    if (!name) throw new Error('Enter a class name.');
+    check(await db.from('classes').update({ name, subject: val('csubject') }).eq('id', c.id));
+    await classScreen({ ...c, name, subject: val('csubject') }, true); say('Class updated.');
+  });
+}
+
+async function archivedClasses() {
+  const list = check(await db.from('classes').select('id, name, subject, code').eq('archived', true).order('name'));
+  page('Archived classes', 'No archived classes.', list.map(c => row(c.name, c.subject || '', btn('Open', () => classScreen(c, true)), btn('Edit or restore', () => manageClass(c)))));
+  view.append(btn('Back', classes));
+}
+
+async function classList(c) {
+  const list = check(await db.from('class_list').select('*').eq('class_id', c.id).order('name'));
+  view.innerHTML = `<h2>Class list: ${h(c.name)}</h2><p>${list.length ? `Only these ${list.length} Student IDs can join.` : 'No list yet, so anyone with the class code can join.'}</p>
+    <form><label for="file">Upload a CSV or text file</label><input id="file" type="file" accept=".csv,.txt,text/csv,text/plain">
+    <label for="rows">Or type one student per line: ID, Name</label><textarea id="rows" rows="8" required placeholder="ZRM001, Mary Banda"></textarea><button>Add to list</button></form><ul></ul>`;
+  document.getElementById('file').onchange = async e => { if (e.target.files[0]) document.getElementById('rows').value = await e.target.files[0].text(); };
+  view.querySelector('ul').append(...list.map(x => row(x.name, x.student_id, btn('Remove from list', async () => { check(await db.from('class_list').delete().eq('class_id', c.id).eq('student_id', x.student_id)); await classList(c); }))));
+  view.append(btn('Back', () => classScreen(c, true)));
+  onSubmit(async () => {
+    const found = new Map(), bad = [];
+    val('rows').split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach((line, i) => {
+      const [id, ...rest] = line.split(/[,;\t]/).map(x => x.replace(/^"|"$/g, '').trim());
+      const name = rest.filter(Boolean).join(' ');
+      if (i === 0 && /^(student\s*)?(id|number|no\.?)$/i.test(id)) return;
+      if (!id || !name) bad.push(line); else found.set(id.toUpperCase(), name);
+    });
+    if (bad.length) throw new Error(`These lines need an ID and a name: ${bad.slice(0, 3).join(' | ')}`);
+    check(await db.from('class_list').upsert([...found].map(([student_id, name]) => ({ class_id: c.id, student_id, name }))));
+    await classList(c); say(`${found.size} students saved to the list.`);
+  });
+}
+
 async function classScreen(c, lect) {
   const items = check(await db.from('assessments').select('*, questions(count)').eq('class_id', c.id).order('created_at'));
   view.innerHTML = `<h2>${h(c.name)}</h2>` + (lect ? `<form>
@@ -720,7 +784,8 @@ async function classScreen(c, lect) {
     list.append(row(a.title, `${info}. ${a.published ? 'Published' : 'Draft'}`,
       a.published ? btn('Mark and release', () => marking(c, a)) : btn('Add questions and publish', () => editor(c, a))));
   });
-  if (lect) view.append(btn('Gradebook and reports', () => gradebook(c)), btn('Attendance register', () => register(c)), btn('Students and attendance report', () => students(c)));
+  if (lect) view.append(btn('Gradebook and reports', () => gradebook(c)), btn('Attendance register', () => register(c)), btn('Edit or delete class', () => manageClass(c)));
+  if (lect) view.querySelector('h2').after(btn('Students', () => students(c)), btn('Class list', () => classList(c)));
   else view.append(btn('My grades', () => myGrades(c)), btn('My attendance', () => myAttendance(c)));
   view.append(btn('Back', home));
   if (lect) onSubmit(async () => {

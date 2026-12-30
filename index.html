@@ -179,7 +179,7 @@ function passwordScreen() {
   });
 }
 
-async function logout() { await db.auth.signOut(); landing(); }
+async function logout() { await db.auth.signOut(); localStorage.removeItem('stp_cache'); landing(); }
 
 
 const paths = {
@@ -227,7 +227,83 @@ function bar() {
     .forEach(([i, t, fn]) => { const b = btn('', fn); b.className = ''; b.innerHTML = icon(i) + t; nav.append(b); });
 }
 
+const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { say('This phone is out of storage. Nothing was saved for offline use.'); } };
+const noNet = e => !navigator.onLine || /failed to fetch|networkerror|load failed/i.test(e?.message || '');
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// Copy what the person may need without internet. Exam questions are never copied.
+async function keepCopy() {
+  const lect = me.role === 'lecturer';
+  const copy = { uid: me.id, lect, name: me.full_name, at: new Date().toISOString() };
+  copy.classes = check(await db.from('classes').select('id, name').order('name'));
+  if (lect) for (const c of copy.classes) c.students = (await roster(c)).map(e => ({ id: e.student_id, name: e.profiles.full_name, sid: e.profiles.student_id }));
+  else {
+    copy.work = check(await db.from('assessments').select('title, kind, closes_at'));
+    copy.results = check(await db.rpc('my_results')).filter(r => r.released).map(r => ({ title: r.title, score: r.score, out_of: r.out_of }));
+  }
+  store('stp_cache', copy);
+}
+
+async function sendRegisters() {
+  const queue = load('stp_att') || [];
+  if (!queue.length) return;
+  const { data: { session } } = await db.auth.getSession();
+  const left = [];
+  let failed = '';
+  for (const q of queue) {
+    if (q.uid !== session?.user.id) { left.push(q); continue; }
+    const { error } = await db.from('attendance').upsert(q.marks);
+    if (error) { left.push(q); failed = error.message; }
+  }
+  store('stp_att', left);
+  say(failed ? 'A saved register could not be sent: ' + failed : left.length < queue.length ? 'Saved registers have been sent.' : '');
+}
+addEventListener('online', () => { if (document.getElementById('offline-home')) home().catch(e => say(e.message)); });
+
+function offlineHome() {
+  const c = load('stp_cache');
+  document.body.className = ''; chrome(false);
+  if (!c) { view.innerHTML = '<h2>No internet</h2><p>Connect once and log in, so the app can save a copy for offline use.</p>'; view.append(btn('Try again', home)); return; }
+  view.innerHTML = `<div id="offline-home"><h2>Offline: ${h(c.name)}</h2><p>Saved ${when(c.at)}. Exams, marking and AI need internet.</p><p>${(load('stp_att') || []).length} register(s) waiting to be sent.</p><ul></ul></div>`;
+  const ul = view.querySelector('ul');
+  if (c.lect) ul.append(...c.classes.map(k => row(k.name, `${k.students.length} students`, btn('Take attendance', () => offlineRegister(k), false))));
+  else ul.append(...c.classes.map(k => row(k.name, 'Class')), ...(c.work || []).map(w => row(w.title, w.closes_at ? `${w.kind}, closes ${when(w.closes_at)}` : w.kind)), ...(c.results || []).map(r => row(r.title, `Score ${r.score} out of ${r.out_of}`)));
+  view.append(btn('Try again', home));
+}
+
+function offlineRegister(k) {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lusaka' });
+  view.innerHTML = `<h2>Register: ${h(k.name)}</h2><form>${field('day', 'Date', 'date')}` + k.students.map((st, i) =>
+    `<label for="s${i}"><b>${h(st.name)}</b> (${h(st.sid)})</label><select id="s${i}"><option value="">Not marked</option><option value="present">Present</option><option value="absent">Absent</option><option value="late">Late</option><option value="excused">Excused</option></select><input id="r${i}" aria-label="Reason" placeholder="Reason, if any">`).join('') + '<button>Save on this phone</button></form>';
+  document.getElementById('day').value = today;
+  view.append(btn('Back', offlineHome));
+  onSubmit(async () => {
+    const day = val('day'), c = load('stp_cache');
+    const marks = k.students.map((st, i) => ({ class_id: k.id, student_id: st.id, day, status: val('s' + i), reason: val('r' + i) || null })).filter(m => m.status);
+    if (!marks.length) throw new Error('Mark at least one student.');
+    queueRegister(c.uid, marks);
+    offlineHome(); say('Saved on this phone. It will be sent when you are online.');
+  });
+}
+function queueRegister(uid, marks) {
+  const queue = (load('stp_att') || []).filter(q => !(q.uid === uid && q.marks[0].class_id === marks[0].class_id && q.marks[0].day === marks[0].day));
+  store('stp_att', [...queue, { uid, marks }]);
+}
+
 async function home() {
+  if (!navigator.onLine) return offlineHome();
+  try {
+    await sendRegisters();
+    await onlineHome();
+    if (me && document.querySelector('.hero')) keepCopy().catch(() => {});
+  } catch (e) {
+    if (!noNet(e)) throw e;
+    offlineHome();
+  }
+}
+
+async function onlineHome() {
   const { data: { session } } = await db.auth.getSession();
   say('');
   if (!session) return landing();
@@ -382,6 +458,7 @@ function help() {
     part('Joining a class', 'Ask your lecturer for the class code, then open Classes.') +
     part('Exams', 'You have one attempt. Leaving the screen submits your saved answers. Check your battery and internet before you start.') +
     part('Tests, quizzes and assignments', 'You can continue while time remains. Your answers save as you write.') +
+    part('Offline use', 'Your phone keeps a copy of your class list and results until you log out. Lecturers’ phones also keep student names and IDs.') +
     part('What the app keeps', 'Your account details, class membership, attendance, answers, files and marks.') +
     part('Who can see it', 'You, and the lecturers of the classes you join. The person who runs the app can also reach the database.') +
     part('AI explanations', 'When you ask for one, your answers are sent to Google’s AI service. Do not put private details in your answers.') +
@@ -446,7 +523,9 @@ async function register(c, day = new Date().toLocaleDateString('en-CA', { timeZo
   if (list.length) onSubmit(async () => {
     const marks = list.map((e, i) => ({ class_id: c.id, student_id: e.student_id, day, status: val('s' + i), reason: val('r' + i) || null })).filter(m => m.status);
     if (!marks.length) throw new Error('Mark at least one student.');
-    check(await db.from('attendance').upsert(marks));
+    const { error } = await db.from('attendance').upsert(marks);
+    if (error && !noNet(error)) throw error;
+    if (error) { queueRegister(me.id, marks); say('No internet. Saved on this phone and will be sent later.'); return; }
     say('Register saved.'); scrollTo(0, 0);
   });
 }

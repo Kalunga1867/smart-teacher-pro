@@ -53,6 +53,13 @@ button.pick.first{background:#fff;color:#14503a}
 nav{position:fixed;left:12px;right:12px;bottom:12px;max-width:456px;margin:auto;display:flex;background:var(--card);border:1px solid var(--line);border-radius:26px;padding:6px}
 nav button{margin:0;padding:6px 0;background:none;border:0;font-size:12px;display:grid;justify-items:center}
 [hidden]{display:none!important}
+.show{display:grid;margin-top:16px}.show figure{grid-area:1/1;margin:0;text-align:center;opacity:0;visibility:hidden;transition:opacity .5s,visibility .5s}
+.show figure.on{opacity:1;visibility:visible}.show svg{width:100%;height:min(34vh,260px);fill:initial;stroke:none}.show figcaption{font:700 20px Sora,system-ui,sans-serif;color:#fff}
+.dots{display:flex;justify-content:center;gap:8px;margin:12px 0}.dots button{width:10px;height:10px;padding:0;margin:0;border-radius:5px;background:rgba(255,255,255,.35)}.dots button.on{width:26px;background:#f2c94c}
+.on .grow{animation:grow .8s both;transform-box:fill-box;transform-origin:left}.on .rise{animation:rise .7s both;transform-box:fill-box;transform-origin:bottom}
+.on .draw{stroke-dasharray:36;animation:dash .5s both}.on .bob{animation:bob 2s ease-in-out infinite}
+@keyframes grow{from{transform:scaleX(0)}}@keyframes rise{from{transform:scaleY(0)}}@keyframes dash{from{stroke-dashoffset:36;opacity:0}}@keyframes bob{50%{transform:translateY(-7px)}}
+@media (prefers-reduced-motion:reduce){.show *{animation:none!important;transition:none!important}}
 #splash{position:fixed;inset:0;z-index:50;background:#23694f;color:#fff;display:grid;place-content:center;justify-items:center;gap:12px;font:700 26px Sora,system-ui,sans-serif;animation:gone .3s 1.2s forwards}
 #splash svg{width:120px;height:120px;stroke:none}#splash .capd{fill:#fff;animation:drop .6s both}#splash .bookd{fill:#f2c94c}
 #splash span{animation:fade .5s .5s both}
@@ -222,17 +229,28 @@ document.getElementById('bell').onclick = () => alerts().catch(e => say(e.messag
 
 function landing() {
   document.body.className = 'land'; chrome(false); say('');
-  const feature = (i, t, d) => `<div class="feature">${icon(i)}<div><b>${t}</b><small>${d}</small></div></div>`;
-  view.innerHTML = `<div class="logo"><div class="badge">${logo}</div>SMART TEACHER <span style="color:#23694f">PRO</span></div>
-    <p class="tag">Teaching · Assessment · Exams</p>
-    <h1 class="big">One academic workspace for lecturers and students.</h1>
-    <p>Classes, assignments, timed examinations and results, kept together.</p>
-    <button class="pick first" data-r="lecturer">${icon('cap')}<div>Lecturer sign in<small>Email and password. Invitation code to register</small></div></button>
-    <button class="pick" data-r="student">${icon('people')}<div>Student sign in<small>Email and password</small></div></button><br>
-    ${feature('people', 'Digital class register', 'Join with a class code')}
-    ${feature('work', 'Assignments and questions', 'Multiple choice, true or false, one word, essay')}
-    ${feature('exam', 'Timed examinations', 'Countdown and automatic marking')}
-    ${feature('book', 'Results and reports', 'Marks, feedback and scores')}`;
+  const W = 'fill="#fff"', G = 'fill="#f2c94c"', D = 'fill="#23694f"';
+  const lines = (x, y, n, w) => Array.from({ length: n }, (_, i) => `<rect class="grow" style="animation-delay:${i * .4}s" x="${x}" y="${y + i * 18}" width="${w}" height="7" rx="3" ${D}/>`).join('');
+  const slides = [
+    ['Learn and take exams', `<circle cx="70" cy="62" r="24" ${G}/><path d="M28 150c0-38 18-58 42-58s42 20 42 58z" ${W}/><rect x="128" y="36" width="72" height="120" rx="12" ${W}/>${lines(140, 58, 4, 48)}<circle class="bob" cx="118" cy="124" r="10" ${G}/>`],
+    ['Mark and give feedback', `<rect x="50" y="18" width="130" height="144" rx="12" ${W}/>${lines(66, 42, 5, 70)}<g fill="none" stroke="#e0a800" stroke-width="6" stroke-linecap="round">${[0, 1, 2].map(i => `<path class="draw" style="animation-delay:${.6 + i * .6}s" d="M148 ${44 + i * 32}l7 7 13-15"/>`).join('')}</g>`],
+    ['Track your progress', `${[0, 1, 2, 3].map(i => `<rect class="rise" style="animation-delay:${i * .25}s" x="${40 + i * 42}" y="${120 - i * 24}" width="30" height="${40 + i * 24}" rx="5" ${i % 2 ? G : W}/>`).join('')}<g class="bob"><path d="M115 8l44 18-44 18-44-18z" ${W}/><path d="M92 38v14c14 9 32 9 46 0V38l-23 10z" ${W}/></g><rect x="24" y="160" width="182" height="6" rx="3" ${W}/>`]
+  ];
+  view.innerHTML = `<div class="logo"><div class="badge">${logo}</div><div>SMART TEACHER <span style="color:#23694f">PRO</span></div></div>
+    <div class="show">${slides.map(([t, art]) => `<figure><svg viewBox="0 0 230 180" role="img" aria-label="${t}">${art}</svg><figcaption>${t}</figcaption></figure>`).join('')}</div>
+    <div class="dots">${slides.map((x, i) => `<button type="button" aria-label="Picture ${i + 1}"></button>`).join('')}</div>
+    <button class="pick first" data-r="student">${icon('people')}<div>Student sign in<small>Email and password</small></div></button>
+    <button class="pick first" data-r="lecturer">${icon('cap')}<div>Lecturer sign in<small>Email and password</small></div></button>`;
+  const figures = view.querySelectorAll('figure'), dots = view.querySelectorAll('.dots button');
+  let at = 0, startX = 0;
+  const go = n => { at = (n + 3) % 3; figures.forEach((f, i) => f.classList.toggle('on', i === at)); dots.forEach((d, i) => d.classList.toggle('on', i === at)); };
+  dots.forEach((d, i) => d.onclick = () => go(i));
+  const box = view.querySelector('.show');
+  box.ontouchstart = e => startX = e.touches[0].clientX;
+  box.ontouchend = e => { const d = e.changedTouches[0].clientX - startX; if (Math.abs(d) > 40) go(at + (d < 0 ? 1 : -1)); };
+  go(0);
+  clearInterval(landing.timer);
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) landing.timer = setInterval(() => box.isConnected ? go(at + 1) : clearInterval(landing.timer), 5000);
   view.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
     role = b.dataset.r; mode = 'login'; document.body.className = ''; document.getElementById('who').textContent = ''; authScreen();
   });

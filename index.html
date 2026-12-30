@@ -324,6 +324,12 @@ async function onlineHome() {
   const { data: { session } } = await db.auth.getSession();
   say('');
   if (!session) return landing();
+  const access = check(await db.rpc('my_access'));
+  if (access?.state === 'blocked') {
+    document.body.className = ''; chrome(false);
+    view.innerHTML = '<h2>Access has ended</h2><p>Your institution’s access to Smart Teacher Pro has ended. Contact your institution.</p>';
+    view.append(btn('Log out', logout)); return;
+  }
   await sendPending();
   await db.rpc('close_left');
   document.body.className = '';
@@ -349,6 +355,7 @@ async function onlineHome() {
   if (!work.length) ul.textContent = 'Nothing yet.';
   work.slice(0, 3).forEach(a => ul.append(row(a.title, `${a.classes.name}, ${a.kind}`, btn('Open', () => lect ? classScreen(a.classes, lect) : intro(a)))));
   bar();
+  if (access?.state === 'grace') view.querySelector('.hero').before(row('Contract ended', `You can view and download records until ${access.last_day}. Nothing new can be started.`));
   const notes = await db.rpc('notifications');
   if (notes.data?.length && view.querySelector('.hero')) view.querySelector('.hero').after(btn(`Notifications (${notes.data.length})`, alerts));
 }

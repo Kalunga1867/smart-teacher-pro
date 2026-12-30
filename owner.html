@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>Owner</title>
+<style>
+body{margin:0 auto;max-width:480px;padding:20px;background:#09140f;color:#f0f6f3;font:16px/1.5 system-ui,sans-serif;color-scheme:dark}
+input,button{box-sizing:border-box;width:100%;padding:12px;margin-top:8px;border-radius:12px;border:1px solid #27443a;background:#11211a;color:inherit;font:inherit}
+button{background:#23694f;font-weight:700}section{border:1px solid #27443a;border-radius:16px;padding:14px;margin-top:14px}
+#msg{color:#f2c94c;font-weight:700;position:sticky;top:0;background:#09140f}code{font-size:17px}
+</style></head><body>
+<h1>Owner</h1><p id="msg" role="status"></p><div id="view"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db = supabase.createClient('https://whkbnucfesiqydobbrrm.supabase.co', 'sb_publishable_WBydI_HpWnUmAya0xLhPzQ_oHwuFhvK', { auth: { storageKey: 'stp-owner' } });
+const view = document.getElementById('view'), msg = document.getElementById('msg');
+const h = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const el = (tag, html) => { const e = document.createElement(tag); e.innerHTML = html; return e; };
+function btn(text, fn) {
+  const b = el('button', h(text)); b.type = 'button';
+  b.onclick = async () => { b.disabled = true; msg.textContent = ''; try { await fn(); } catch (e) { msg.textContent = e.message; } b.disabled = false; };
+  return b;
+}
+const run = async (name, args) => { const { data, error } = await db.rpc(name, args); if (error) throw error; return data; };
+
+function login() {
+  view.innerHTML = '<input id="email" type="email" placeholder="Owner email" aria-label="Owner email"><input id="pass" type="password" placeholder="Password (12 characters or more)" aria-label="Password">';
+  const creds = () => ({ email: document.getElementById('email').value.trim(), password: document.getElementById('pass').value });
+  view.append(btn('Log in', async () => { const { error } = await db.auth.signInWithPassword(creds()); if (error) throw error; await home(); }),
+    btn('Create owner account (first time only)', async () => {
+      if (creds().password.length < 12) throw new Error('Use at least 12 characters.');
+      const { error } = await db.auth.signUp(creds()); if (error) throw error;
+      msg.textContent = 'Account created. It has no access until it is approved as owner.';
+    }));
+}
+
+async function home() {
+  const { data: { session } } = await db.auth.getSession();
+  if (!session) return login();
+  let list;
+  try { list = await run('owner_list'); }
+  catch (e) { view.innerHTML = ''; view.append(btn('Log out', logout)); throw e; }
+  view.innerHTML = '<section><b>New institution</b><input id="name" placeholder="Name" aria-label="Name"><label>Contract end date<input id="ends" type="date"></label></section>';
+  const value = id => document.getElementById(id).value;
+  view.firstChild.append(btn('Add institution', async () => { await run('owner_save', { p_id: null, p_name: value('name'), p_ends: value('ends') || null, p_suspended: false }); await home(); }));
+  list.forEach((i, n) => {
+    const state = { ok: 'Active', grace: 'In 14-day grace period', blocked: 'Blocked' }[i.state];
+    const box = el('section', `<b>${h(i.name)}</b><br>${state}. ${i.lecturers} lecturers, ${i.students} students, ${i.classes} classes.
+      <input id="n${n}" value="${h(i.name)}" aria-label="Name"><label>Contract end date<input id="d${n}" type="date" value="${i.ends_on || ''}"></label>
+      <details><summary>Lecturer codes (${i.codes.filter(c => !c.used).length} unused)</summary>${i.codes.map(c => `<div><code>${h(c.code)}</code> ${c.used ? 'used' : ''}</div>`).join('')}</details>
+      <input id="c${n}" type="number" min="1" max="50" placeholder="How many new codes" aria-label="How many new codes">`);
+    const save = suspended => run('owner_save', { p_id: i.id, p_name: value('n' + n), p_ends: value('d' + n) || null, p_suspended: suspended }).then(home);
+    box.append(btn('Create codes', async () => { await run('owner_codes', { p_id: i.id, p_count: Number(value('c' + n)) || 1 }); await home(); }),
+      btn('Save name and date', () => save(i.suspended)),
+      btn(i.suspended ? 'Restore access' : 'Suspend now', async () => { if (confirm(i.suspended ? 'Restore access?' : 'Block everyone at this institution now?')) await save(!i.suspended); }));
+    if (i.state === 'blocked') box.append(btn('Delete permanently', async () => {
+      const name = prompt(`This erases all accounts, classes and marks. Type the institution name to confirm: ${i.name}`);
+      if (name) { await run('owner_delete', { p_id: i.id, p_name: name }); await home(); }
+    }));
+    view.append(box);
+  });
+  view.append(btn('Log out', logout));
+}
+async function logout() { await db.auth.signOut(); login(); }
+home().catch(e => { msg.textContent = e.message; });
+</script></body></html>

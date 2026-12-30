@@ -8,7 +8,8 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#23694f">
-<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&family=Sora:wght@700&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://whkbnucfesiqydobbrrm.supabase.co" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&family=Sora:wght@700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 :root{--bg:#09140f;--card:#11211a;--ink:#f0f6f3;--soft:#9db5a9;--line:#27443a;--board:#23694f;--chalk:#f2c94c;color-scheme:dark}
 *{box-sizing:border-box}
@@ -52,6 +53,13 @@ button.pick.first{background:#fff;color:#14503a}
 nav{position:fixed;left:12px;right:12px;bottom:12px;max-width:456px;margin:auto;display:flex;background:var(--card);border:1px solid var(--line);border-radius:26px;padding:6px}
 nav button{margin:0;padding:6px 0;background:none;border:0;font-size:12px;display:grid;justify-items:center}
 [hidden]{display:none!important}
+#splash{position:fixed;inset:0;z-index:50;background:#23694f;color:#fff;display:grid;place-content:center;justify-items:center;gap:12px;font:700 26px Sora,system-ui,sans-serif;animation:gone .3s 1.2s forwards}
+#splash svg{width:120px;height:120px;stroke:none}#splash .capd{fill:#fff;animation:drop .6s both}#splash .bookd{fill:#f2c94c}
+#splash span{animation:fade .5s .5s both}
+#view>*{animation:fade .2s both}#view:has(#timer)>*{animation:none}
+.tick{width:96px;height:96px;display:block;margin:24px auto;stroke:var(--chalk);stroke-width:2;stroke-dasharray:70;animation:draw .7s ease-out both}
+@keyframes drop{from{transform:translateY(-24px);opacity:0}}@keyframes fade{from{opacity:0}}@keyframes gone{to{opacity:0;visibility:hidden}}@keyframes draw{from{stroke-dashoffset:70}}
+@media (prefers-reduced-motion:reduce){#splash,#splash *,#view>*,.tick{animation-duration:.01s;animation-delay:0s}#splash{animation:gone .01s .6s forwards}}
 .badge img{width:100%;height:100%;border-radius:inherit}
 #msg{position:fixed;left:16px;right:16px;bottom:96px;max-width:448px;margin:auto;z-index:9;background:#fff;color:#14241e;padding:12px 16px;border-radius:14px;box-shadow:0 6px 24px #0008;font-weight:600}
 #msg:empty{display:none}
@@ -67,6 +75,7 @@ button.busy::after{content:'';display:inline-block;width:14px;height:14px;margin
 </style>
 </head>
 <body>
+<div id="splash" onclick="this.remove()" aria-hidden="true"><svg viewBox="0 0 100 100"><g class="capd"><path d="M50 15L84 31 50 47 16 31zM31 42l19 9 19-9v12l-10 6H41l-10-6z"/></g><path class="bookd" d="M22 62l26 8v14l-26-8zM78 62l-26 8v14l26-8z"/></svg><span>Smart Teacher Pro</span></div>
 <header><div class="badge"></div><div><b>SMART TEACHER <em>PRO</em></b><small id="who"></small></div><button type="button" id="bell" aria-label="Notifications" hidden></button></header>
 <div id="offline" role="alert" hidden>No internet connection</div>
 <main>
@@ -322,10 +331,13 @@ async function onlineHome() {
   if (!me) return finishScreen(session.user);
   const lect = me.role === 'lecturer';
   document.getElementById('who').textContent = [me.institutions?.name, `${lect ? 'Lecturer' : 'Student'}: ${me.full_name}`].filter(Boolean).join(' · ');
-  const cl = check(await db.from('classes').select('id, enrolments(student_id)').eq('archived', false));
-  const work = check(await db.from('assessments').select('*, classes(id, name, code)').order('created_at', { ascending: false }));
+  const [cl, work, unmarked] = (await Promise.all([
+    db.from('classes').select('id, enrolments(student_id)').eq('archived', false),
+    db.from('assessments').select('*, classes(id, name, code)').order('created_at', { ascending: false }),
+    lect ? db.from('answers').select('attempt_id').is('marks_awarded', null) : { data: [] }
+  ])).map(check);
   const students = new Set(cl.flatMap(c => c.enrolments.map(e => e.student_id))).size;
-  const toMark = lect ? new Set(check(await db.from('answers').select('attempt_id').is('marks_awarded', null)).map(x => x.attempt_id)).size : 0;
+  const toMark = new Set(unmarked.map(x => x.attempt_id)).size;
   view.innerHTML = `<div class="hero">${lect ? 'Lecturer' : 'Student'} workspace<h2>Welcome, ${h(me.full_name)}</h2><p>${lect ? `${cl.length} classes, ${students} enrolled students` : h([me.student_id, me.programme].filter(Boolean).join(', '))}</p></div>
     <div class="stats"><div>${lect ? 'Students' : 'Classes'}<b>${lect ? students : cl.length}</b></div><div>${lect ? 'To mark' : 'Waiting for you'}<b>${lect ? toMark : work.length}</b></div></div>
     <div class="tiles"></div><h3>Exams and assignments</h3><ul></ul>`;
@@ -435,8 +447,9 @@ async function pick(c, a) {
 async function reports() {
   const list = check(await db.from('classes').select('*, enrolments(count)').order('name'));
   const rows = [];
-  for (const c of list) {
-    const marks = check(await db.rpc('gradebook', { p_class: c.id })).map(st => grade(c, st).total).filter(t => t !== null);
+  const books = await Promise.all(list.map(c => db.rpc('gradebook', { p_class: c.id })));
+  for (const [i, c] of list.entries()) {
+    const marks = check(books[i]).map(st => grade(c, st).total).filter(t => t !== null);
     const avg = marks.length ? Math.round(marks.reduce((x, y) => x + y, 0) * 10 / marks.length) / 10 : null;
     const info = `${c.enrolments[0]?.count ?? 0} students. ` + (avg === null ? 'No marks yet' : `Average ${avg}%, ${marks.filter(t => t >= c.pass_mark).length} of ${marks.length} passing`);
     rows.push(row(c.name, info, btn('Open report, PDF and CSV', () => gradebook(c))));
@@ -957,7 +970,7 @@ async function take(a) {
     watch(false); clearInterval(away); clearInterval(clock); clearInterval(syncing); document.removeEventListener('visibilitychange', left);
     view.innerHTML = '<p>Sending your answers…</p>';
     await sendPending();
-    view.innerHTML = `<p>${stored() ? 'Your answers are saved on this phone. Connect to the internet and tap Continue.' : 'Submitted. Your lecturer will release the results.'}</p>`;
+    view.innerHTML = `${stored() ? '' : '<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg>'}<p>${stored() ? 'Your answers are saved on this phone. Connect to the internet and tap Continue.' : 'Submitted. Your lecturer will release the results.'}</p>`;
     view.append(btn('Continue', home, false));
   };
   const tick = () => {

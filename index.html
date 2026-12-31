@@ -545,7 +545,7 @@ function help(back = more) {
     part('Offline use', 'Your phone keeps a copy of your class list and results until you log out. Lecturers’ phones also keep student names and IDs.') +
     part('What the app keeps', 'Your account details, class membership, attendance, answers, files and marks.') +
     part('Who can see it', 'You, and the lecturers of the classes you join. The person who runs the app can also reach the database.') +
-    part('AI explanations', 'When you ask for one, your answers are sent to Google’s AI service. Do not put private details in your answers.') +
+    part('AI', 'Only lecturers use AI, to draft questions. Student answers are not sent to it.') +
     part('Problems', 'Contact your lecturer.') + '</ul>';
   view.append(btn('Back', back));
 }
@@ -770,7 +770,7 @@ async function myGrades(cl) {
 async function alerts() {
   const list = check(await db.rpc('notifications'));
   if (me.role === 'lecturer') list.unshift(...check(await db.rpc('join_alerts')));
-  page('Notifications', 'Nothing new.', list.map(n => row(n.title, n.info)));
+  page('Notifications', 'Nothing new.', list.map(n => row(n.title, n.info, btn('Open', () => openNote(n)))));
   view.append(btn('Back', home));
 }
 
@@ -839,12 +839,33 @@ async function archivedClasses() {
   view.append(btn('Back', classes));
 }
 
+// The Excel reader is loaded only when a lecturer uploads an Excel file
+async function excelRows(file) {
+  if (!window.XLSX) await new Promise((done, fail) => {
+    const tag = document.createElement('script');
+    tag.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    tag.onload = done; tag.onerror = () => { tag.remove(); fail(new Error('Connect to the internet to read Excel files.')); };
+    document.head.append(tag);
+  });
+  const book = XLSX.read(await file.arrayBuffer());
+  return XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1, raw: false })
+    .filter(r => r[0] || r[1]).map(r => `${String(r[0] ?? '').trim()}\t${String(r[1] ?? '').trim()}`).join('\n');
+}
+
 async function classList(c) {
   const list = check(await db.from('class_list').select('*').eq('class_id', c.id).order('name'));
   view.innerHTML = `<h2>Class list: ${h(c.name)}</h2><p>${list.length ? `Only these ${list.length} Student IDs can join.` : 'No list yet, so anyone with the class code can join.'}</p>
-    <form><label for="file">Upload a CSV or text file</label><input id="file" type="file" accept=".csv,.txt,text/csv,text/plain">
+    <form><label for="file">Upload an Excel (.xlsx) or CSV file. ID in column A, name in column B</label><input id="file" type="file" accept=".xlsx,.xls,.csv,.txt">
     <label for="rows">Or type one student per line: ID, Name</label><textarea id="rows" rows="8" required placeholder="ZRM001, Mary Banda"></textarea><button>Add to list</button></form><ul></ul>`;
-  document.getElementById('file').onchange = async e => { if (e.target.files[0]) document.getElementById('rows').value = await e.target.files[0].text(); };
+  document.getElementById('file').onchange = async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const text = /\.xlsx?$/i.test(f.name) ? await excelRows(f) : await f.text();
+      document.getElementById('rows').value = text;
+      say('Check the list below, then tap Add to list.');
+    } catch (err) { say(err.message || 'That file could not be read.'); }
+  };
   view.querySelector('ul').append(...list.map(x => row(x.name, x.student_id, btn('Remove from list', async () => { check(await db.from('class_list').delete().eq('class_id', c.id).eq('student_id', x.student_id)); await classList(c); }))));
   view.append(btn('Back', () => classScreen(c, true)));
   onSubmit(async () => {
@@ -930,15 +951,25 @@ function oneAtATime(form) {
   show();
 }
 
+async function openNote(n) {
+  if (n.go === 'result') return resultDetail(n.ref, alerts);
+  if (n.go === 'join') { const c = check(await db.from('classes').select('id, name').eq('id', n.ref).maybeSingle()); return c ? students(c) : say('That class is no longer available.'); }
+  const a = check(await db.from('assessments').select('*, classes(id, name, code)').eq('id', n.ref).maybeSingle());
+  if (!a) return say('This has already been submitted or is closed.');
+  if (n.go === 'work') return intro(a);
+  if (n.go === 'mark') return marking(a.classes, a);
+  return workBranch(a.classes, true, a.kind === 'assignment');
+}
+
 async function classScreen(c, lect) {
   header(c.name, lect ? classes : home);
   flip(view);
   view.insertAdjacentHTML('beforeend', '<p id="info"></p><div class="tiles two"></div>');
   const tiles = lect ? [['live', 'Live class', () => links(c, true, 'live')], ['note', 'Notes', () => links(c, true, 'notes')], ['exam', 'Tests and exams', () => workBranch(c, true, false)], ['work', 'Assignments', () => workBranch(c, true, true)],
-      ['plan', 'Attendance', () => register(c)], ['people', 'Students', () => students(c)], ['cap', 'Results', () => gradebook(c)],
+      ['plan', 'Attendance', () => register(c)], ['people', 'Students', () => students(c)], ['cap', 'Results', () => classResults(c)],
       ['book', 'Lesson planner', () => plan(c)], ['work', 'Class list', () => classList(c)], ['more', 'Settings', () => manageClass(c)]]
     : [['live', 'Live class', () => links(c, false, 'live')], ['note', 'Notes', () => links(c, false, 'notes')], ['exam', 'Tests and exams', () => workBranch(c, false, false)], ['work', 'Assignments', () => workBranch(c, false, true)],
-      ['plan', 'My attendance', () => myAttendance(c)], ['cap', 'My results', () => myGrades(c)]];
+      ['plan', 'My attendance', () => myAttendance(c)], ['cap', 'My results', () => results(c)]];
   tiles.forEach(([i, t, fn]) => { const x = btn('', fn); x.innerHTML = icon(i) + `<span>${t}</span>`; view.querySelector('.tiles').append(x); });
   if (!lect) return;
   const info = document.getElementById('info');
@@ -1212,23 +1243,75 @@ async function marking(c, a) {
   }, false), btn('Back', () => workBranch(c, true, a.kind === 'assignment')));
 }
 
-async function results() {
+const groups = [['exam', 'Exams', k => k === 'exam'], ['test', 'Tests and quizzes', k => k === 'test' || k === 'quiz'], ['assignment', 'Assignments', k => k === 'assignment']];
+async function myList(c) {
   const list = check(await db.rpc('my_results'));
-  view.innerHTML = '<h2>My results</h2><ul></ul>';
-  flip(view);
-  const ul = view.querySelector('ul');
-  if (!list.length) ul.textContent = 'You have not submitted any work yet.';
-  list.forEach(r => {
-    const li = row(r.title, r.released ? `Score ${r.score} out of ${r.out_of}` : 'Submitted. Waiting for your lecturer to release results.');
-    (r.answers || []).forEach(n => {
-      if (!r.released && !n.waiting) return;
-      li.insertAdjacentHTML('beforeend', `<p><b>Question ${n.number}: ${n.waiting ? 'waiting for marking' : n.marks + ' marks'}</b><br>Your answer: ${h(n.your_answer || 'none')}${r.released ? `<br>${h(n.feedback)} ${h(n.explanation)}` : ''}${n.ai ? `<br>AI explanation: ${h(n.ai)}` : ''}</p>`);
-    });
-    if (r.released && (r.answers || []).some(n => !n.ai && !n.waiting)) li.append(btn('Explain the correct answers (AI)', async () => { await ai({ action: 'explain', attempt_id: r.attempt_id }); await results(); }));
-    ul.append(li);
-  });
-  view.append(btn('Back', home));
+  if (!c) return list;
+  const of = check(await db.rpc('my_result_classes'));
+  return list.filter(r => of[r.attempt_id] === c.id);
 }
+function branches(list, open) {
+  groups.forEach(([key, title, is]) => view.append(btn(`${title} (${list.filter(x => is(x.kind)).length})`, () => open(key))));
+}
+
+async function results(c) {
+  const list = await myList(c);
+  header('My results', () => c ? classScreen(c, false) : home());
+  flip(view);
+  branches(list, key => resultGroup(key, c));
+  if (c) view.append(btn('Overall grades', () => myGrades(c), false));
+}
+
+async function resultGroup(key, c) {
+  const [, title, is] = groups.find(g => g[0] === key);
+  const list = (await myList(c)).filter(r => is(r.kind));
+  header(title, () => results(c));
+  view.insertAdjacentHTML('beforeend', '<ul></ul>');
+  const ul = view.querySelector('ul');
+  if (!list.length) ul.textContent = 'Nothing here yet.';
+  list.forEach(r => ul.append(row(r.title, r.released ? `Score ${r.score} out of ${r.out_of}` : 'Waiting for results', btn('Open', () => resultDetail(r.attempt_id, () => resultGroup(key, c))))));
+}
+
+async function resultDetail(id, back = () => results()) {
+  const r = check(await db.rpc('my_results')).find(x => x.attempt_id === id);
+  if (!r) return say('That result is not available.');
+  header(r.title, back);
+  const li = row(r.released ? `Score ${r.score} out of ${r.out_of}` : 'Waiting for your lecturer to release results', '');
+  (r.answers || []).forEach(n => {
+    if (!r.released && !n.waiting) return;
+    li.insertAdjacentHTML('beforeend', `<p><b>Question ${n.number}: ${n.waiting ? 'waiting for marking' : n.marks + ' marks'}</b><br>Your answer: ${h(n.your_answer || 'none')}${r.released ? `<br>${h(n.feedback)} ${h(n.explanation)}` : ''}</p>`);
+  });
+  const ul = document.createElement('ul');
+  ul.append(li); view.append(ul);
+}
+
+async function classResults(c) {
+  const list = check(await db.from('assessments').select('*').eq('class_id', c.id).eq('published', true).order('created_at'));
+  header('Results', () => classScreen(c, true));
+  branches(list, key => classGroup(c, key));
+  view.append(btn('Gradebook and reports', () => gradebook(c), false));
+}
+
+async function classGroup(c, key) {
+  const [, title, is] = groups.find(g => g[0] === key);
+  const list = check(await db.from('assessments').select('*').eq('class_id', c.id).eq('published', true).order('created_at')).filter(a => is(a.kind));
+  header(title, () => classResults(c));
+  view.insertAdjacentHTML('beforeend', '<ul></ul>');
+  const ul = view.querySelector('ul');
+  if (!list.length) ul.textContent = 'Nothing here yet.';
+  list.forEach(a => ul.append(row(a.title, a.results_released ? 'Released' : 'Not released', btn('Scores', () => scores(c, a, key)))));
+}
+
+async function scores(c, a, key) {
+  const tries = check(await db.from('attempts').select('score, submitted_at, profiles(full_name, student_id)').eq('assessment_id', a.id));
+  header(a.title, () => classGroup(c, key));
+  view.insertAdjacentHTML('beforeend', '<ul></ul>');
+  const ul = view.querySelector('ul');
+  if (!tries.length) ul.textContent = 'No submissions yet.';
+  tries.forEach(t => ul.append(row(`${t.profiles.full_name} (${t.profiles.student_id})`, t.submitted_at ? `Score ${t.score}` : 'Not submitted')));
+  view.append(btn('Mark and release', () => marking(c, a), false));
+}
+
 
 async function ai(body) {
   const { data, error } = await db.functions.invoke('ai', { body });
@@ -1264,11 +1347,11 @@ function aiForm(c, a) {
 let busyWork = null, backAt = 0, trail = [];
 ['home', 'landing', 'authScreen', 'classes', 'classScreen', 'workBranch', 'newWork', 'editor', 'aiForm', 'pick', 'marking', 'intro', 'register', 'students', 'myAttendance',
   'classList', 'manageClass', 'archivedClasses', 'gradebook', 'records', 'entry', 'settings', 'comment', 'myGrades', 'plan', 'planner', 'workList', 'bank', 'bankForm',
-  'reports', 'results', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
+  'reports', 'results', 'resultGroup', 'resultDetail', 'classResults', 'classGroup', 'scores', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
   const fn = window[name];
   if (typeof fn !== 'function') return;
   window[name] = (...args) => {
-    const key = name + ':' + (args[0]?.id ?? (Array.isArray(args[0]) ? args[0].join() : '')) + (['workBranch', 'links'].includes(name) ? args[2] : '');
+    const key = name + ':' + (args[0]?.id ?? (typeof args[0] === 'string' ? args[0] : Array.isArray(args[0]) ? args[0].join() : '')) + (['workBranch', 'links'].includes(name) ? args[2] : '');
     if (name === 'home' || name === 'landing') trail = [];
     const at = trail.findIndex(x => x.key === key);
     if (at >= 0) trail.length = at;

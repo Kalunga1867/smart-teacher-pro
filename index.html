@@ -60,6 +60,13 @@ li{padding:13px;border-radius:14px}li.ghost{height:64px;animation:pulse 1s ease-
 #msg{background:#1f2422;color:#fff}
 body:has(#view .mint){background:#e8f3ee}body:has(#view .sand){background:#f5ead6}
 .flag{display:flex;gap:3px;height:9px;margin-top:4px;font-style:normal}.flag u{width:14px;height:5px;margin-top:3px;border-radius:2px;background:#c8371f}.flag u:nth-child(2){background:#1f2422}.flag u:nth-child(3){background:#e8821e;margin-top:0}
+body{font-size:14px}h2{font-size:19px}input,select,textarea{font-size:16px}li span,.menu small,.pick small,header small,.who small{font-size:12px}.exam{font-size:16px}#left:has(~form.exam){display:none}
+.card{background:var(--card);border-radius:22px;padding:18px;box-shadow:0 8px 24px #0001;margin-top:12px}.card>h2{text-align:center}
+.switch{display:flex;background:var(--bg);border-radius:14px;padding:4px}.switch button{margin:0;background:none;color:var(--soft)}.switch button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 4px #0002}
+.pw{position:relative}.pw input{padding-right:52px}.pw button{position:absolute;right:2px;top:0;bottom:0;width:48px;margin:0;padding:0;background:none;color:var(--soft)}
+button.link{background:none;color:var(--board)}.foot{text-align:center;color:var(--soft);font-size:12px}
+.who{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}.who>span{width:48px;height:48px;border-radius:50%;background:var(--board);color:#fff;display:grid;place-items:center;flex:none}.who small{display:block;color:var(--soft)}
+#exit button,#exit svg{color:#c8371f}.steps{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 [hidden]{display:none!important}
 .show{display:grid;margin-top:16px}.show figure{grid-area:1/1;margin:0;text-align:center;opacity:0;visibility:hidden;transition:opacity .5s,visibility .5s}
 .show figure.on{opacity:1;visibility:visible}.show svg{width:100%;height:min(34vh,260px);fill:initial;stroke:none}.show figcaption{font:700 20px Sora,system-ui,sans-serif;color:#fff}
@@ -138,20 +145,31 @@ const pw = id => document.getElementById(id).value;
 
 function authScreen() {
   const s = role === 'student', up = mode === 'signup';
-  view.innerHTML = `<h2>${s ? 'Student' : 'Lecturer'} ${up ? 'registration' : 'sign in'}</h2><form>
+  view.innerHTML = `<div class="top"><button type="button" class="plain back" aria-label="Back">←</button><h2>${s ? 'Student' : 'Lecturer'}</h2></div>
+  <div class="card"><h2>${up ? 'Create account' : 'Welcome back'}</h2>
+  <div class="switch"><button type="button" data-m="login">Sign in</button><button type="button" data-m="signup">Sign up</button></div><form>
     ${up ? field('full_name', 'Full name') + fields(extra[role]) : ''}
     ${field('email', 'Email address', 'email')}
     ${field('pass', 'Password (at least 6 characters)', 'password')}
     ${up ? field('pass2', 'Confirm password', 'password') : ''}
     ${up && !s ? field('invite', 'Invitation code') : ''}
-    <button>${up ? 'Create account' : 'Log in'}</button></form>`;
-  view.append(btn(up ? 'I already have an account' : 'Create a new account', () => { mode = up ? 'login' : 'signup'; authScreen(); }));
+    <button>${up ? 'Create account' : 'Sign in'}</button></form>
+  <button type="button" class="link" id="privacy">Privacy notice</button></div>
+  <p class="foot">Built for Zambian institutions</p>`;
+  view.querySelector('.back').onclick = () => landing();
+  view.querySelectorAll('[data-m]').forEach(x => { x.classList.toggle('on', x.dataset.m === mode); x.onclick = () => { mode = x.dataset.m; say(''); authScreen(); }; });
+  document.getElementById('privacy').onclick = () => help(authScreen);
+  view.querySelectorAll('input[type=password]').forEach(input => {
+    const wrap = document.createElement('div'), eye = document.createElement('button');
+    wrap.className = 'pw'; eye.type = 'button'; eye.setAttribute('aria-label', 'Show password'); eye.innerHTML = icon('eye');
+    eye.onclick = () => { input.type = input.type === 'password' ? 'text' : 'password'; };
+    input.before(wrap); wrap.append(input, eye);
+  });
   if (!up) view.append(btn('Forgot password', async () => {
     if (!val('email')) throw new Error('Type your email address first.');
     const { error } = await db.auth.resetPasswordForEmail(val('email'), { redirectTo: location.origin + location.pathname });
     say(error ? error.message : 'If that account exists, a reset email has been requested. Email is not fully set up yet, so it may not arrive.');
   }));
-  view.append(btn('Back', landing));
   onSubmit(async () => {
     const email = val('email'), password = pw('pass');
     if (!up) {
@@ -159,7 +177,7 @@ function authScreen() {
       const p = check(await db.from('profiles').select('role').eq('id', user.id).maybeSingle());
       if (p && p.role !== role) {
         await db.auth.signOut({ scope: 'local' });
-        throw new Error(`This is a ${p.role} account. Tap Back and use ${p.role === 'lecturer' ? 'Lecturer' : 'Student'} sign in.`);
+        throw new Error(`This is a ${p.role} account. Tap the arrow and use ${p.role === 'lecturer' ? 'Lecturer' : 'Student'} sign in.`);
       }
       return home();
     }
@@ -225,6 +243,8 @@ const paths = {
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   live: 'M3 6h12v12H3zM15 10l6-3v10l-6-3',
   note: 'M6 3h9l4 4v14H6zM9 11h7M9 15h7',
+  eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6z',
+  reader: 'M12 9a3 3 0 100-6 3 3 0 000 6zM4 12l8 3 8-3v7l-8 3-8-3zM12 15v7',
   bell: 'M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4',
   person: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-5 4-7 8-7s8 2 8 7',
   out: 'M14 4h6v16h-6M4 12h11M11 8l4 4-4 4'
@@ -509,23 +529,23 @@ async function backup() {
   view.append(btn('Download marks', () => download(`marks-${date}.csv`, marks), false), btn('Download attendance', () => download(`attendance-${date}.csv`, days), false), btn('Back', more));
 }
 
-function help() {
+function help(back = more) {
   const part = (title, text) => `<li><strong>${title}</strong><span>${text}</span></li>`;
   view.innerHTML = '<h2>Help and privacy</h2><ul>' +
     part('Joining a class', 'Ask your lecturer for the class code, then open Classes.') +
-    part('Exams', 'You have one attempt. Leaving the screen submits your saved answers. Check your battery and internet before you start.') +
+    part('Exams', 'You have one attempt. Leaving the screen submits your saved answers. Questions come one at a time. Answer to move on; you can look back but not change. Check your battery and internet before you start.') +
     part('Tests, quizzes and assignments', 'You can continue while time remains. Your answers save as you write.') +
     part('Offline use', 'Your phone keeps a copy of your class list and results until you log out. Lecturers’ phones also keep student names and IDs.') +
     part('What the app keeps', 'Your account details, class membership, attendance, answers, files and marks.') +
     part('Who can see it', 'You, and the lecturers of the classes you join. The person who runs the app can also reach the database.') +
     part('AI explanations', 'When you ask for one, your answers are sent to Google’s AI service. Do not put private details in your answers.') +
     part('Problems', 'Contact your lecturer.') + '</ul>';
-  view.append(btn('Back', more));
+  view.append(btn('Back', back));
 }
 
 function more() {
   const lect = me.role === 'lecturer';
-  view.innerHTML = `<h2>More</h2><p>${h(me.full_name)}</p><div class="menu" id="items"></div><br><div class="menu" id="exit"></div>`;
+  view.innerHTML = `<h2>More</h2><div class="who"><span>${icon(lect ? 'cap' : 'reader')}</span><div><b>${h(me.full_name)}</b><small>${lect ? 'Lecturer' : 'Student'}${me.institutions?.name ? ', ' + h(me.institutions.name) : ''}</small></div></div><div class="menu" id="items"></div><br><div class="menu" id="exit"></div>`;
   const item = (box, i, title, info, run) => {
     const b = btn('', run); b.className = '';
     b.innerHTML = `${icon(i)}<span>${title}<small>${info}</small></span>${info ? '<i>›</i>' : ''}`;
@@ -540,7 +560,7 @@ function more() {
   item('items', 'person', 'My profile', 'Details, password and account', profileScreen);
   if (lect) item('items', 'work', 'Download backup', 'All marks and attendance as spreadsheet files', backup);
   item('items', 'people', 'Help and privacy', 'How to use the app and what it keeps', help);
-  item('exit', 'out', 'Log out', '', logout);
+  item('exit', 'out', 'Sign out', '', logout);
 }
 
 const h = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -853,6 +873,40 @@ async function links(c, lect, kind) {
   });
 }
 
+// Exams show one question at a time. A question is locked once the student moves on.
+function oneAtATime(form) {
+  const send = form.querySelector('button:not([type=button])'), steps = [];
+  [...form.children].forEach(el => {
+    if (el === send) return;
+    if (el.matches('p') && el.querySelector('strong')) { steps.push(document.createElement('div')); el.before(steps.at(-1)); }
+    steps.at(-1)?.append(el);
+  });
+  if (!steps.length) return;
+  form.classList.add('exam');
+  const count = document.createElement('p'), bar = document.createElement('div');
+  form.prepend(count); bar.className = 'steps';
+  const prev = document.createElement('button'), next = document.createElement('button');
+  prev.type = next.type = 'button'; prev.className = 'plain'; prev.textContent = 'Previous'; next.textContent = 'Next';
+  bar.append(prev, next); send.before(bar);
+  let at = 0, reached = 0;
+  const answered = () => [...steps[at].querySelectorAll('select, textarea, input:not([type=hidden])')].every(x => x.value.trim());
+  const show = () => {
+    steps.forEach((d, i) => { d.hidden = i !== at; });
+    count.textContent = `Question ${at + 1} of ${steps.length}${at < reached ? '. Locked, view only.' : ''}`;
+    prev.disabled = at === 0;
+    next.hidden = at === steps.length - 1;
+    next.disabled = at === reached && !answered();
+    send.hidden = !(at === steps.length - 1 && (reached > at || answered()));
+  };
+  prev.onclick = () => { at--; show(); };
+  next.onclick = () => {
+    if (at === reached) { steps[at].querySelectorAll('select, textarea, input:not([type=hidden])').forEach(x => { x.disabled = true; }); reached++; }
+    at++; show(); scrollTo(0, 0);
+  };
+  form.addEventListener('input', show); form.addEventListener('change', show);
+  show();
+}
+
 async function classScreen(c, lect) {
   header(c.name, lect ? classes : home);
   view.insertAdjacentHTML('beforeend', '<p id="info"></p><div class="tiles two"></div>');
@@ -1023,6 +1077,7 @@ async function take(a) {
     '<button>Submit</button></form>';
   const form = view.querySelector('form'), boxes = [...form.querySelectorAll('[data-q]')];
   boxes.forEach(x => x.value = answers[x.dataset.q] ?? '');
+  if (exam) setTimeout(() => oneAtATime(form));
   boxes.filter(x => x.type === 'hidden').forEach(box => {
     const parts = [...form.querySelectorAll(`[data-for="${box.dataset.q}"]`)], old = box.value.split(' | ');
     parts.forEach((m, i) => { m.value = old[i] || ''; m.oninput = () => { box.value = parts.some(p => p.value) ? parts.map(p => p.value || '-').join(' | ') : ''; }; });

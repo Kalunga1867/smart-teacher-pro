@@ -7,11 +7,11 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<meta name="theme-color" content="#23694f">
+<meta name="theme-color" content="#135e52">
 <link rel="preconnect" href="https://whkbnucfesiqydobbrrm.supabase.co" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&family=Sora:wght@700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
-:root{--bg:#09140f;--card:#11211a;--ink:#f0f6f3;--soft:#9db5a9;--line:#27443a;--board:#23694f;--chalk:#f2c94c;color-scheme:dark}
+:root{--bg:#f8f2e7;--card:#fff;--ink:#1f2422;--soft:#66716c;--line:#e6dccb;--board:#135e52;--chalk:#d9730d;color-scheme:light}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Plus Jakarta Sans',system-ui,sans-serif}
 body.land{background:var(--board)}
@@ -56,6 +56,10 @@ button{padding:11px;min-height:48px;margin-top:10px;border-radius:12px}input,sel
 .top{display:flex;align-items:center;gap:10px}.top h2{margin:0}button.back{width:48px;margin:0;flex:none;font-size:20px}
 .tiles.two{grid-template-columns:1fr 1fr;gap:8px}.tiles.two button{display:flex;align-items:center;gap:10px;text-align:left;padding:10px 12px;font-size:14px}.tiles.two svg{width:20px;height:20px;flex:none}
 li{padding:13px;border-radius:14px}li.ghost{height:64px;animation:pulse 1s ease-in-out infinite alternate}@keyframes pulse{to{opacity:.4}}
+#bell{color:var(--ink)}nav button{color:var(--soft)}.hero{color:#fff}.land{color:#fbf5ea}.land .logo{color:#1f2422}
+#msg{background:#1f2422;color:#fff}
+body:has(#view .mint){background:#e8f3ee}body:has(#view .sand){background:#f5ead6}
+.flag{display:flex;gap:3px;height:9px;margin-top:4px;font-style:normal}.flag u{width:14px;height:5px;margin-top:3px;border-radius:2px;background:#c8371f}.flag u:nth-child(2){background:#1f2422}.flag u:nth-child(3){background:#e8821e;margin-top:0}
 [hidden]{display:none!important}
 .show{display:grid;margin-top:16px}.show figure{grid-area:1/1;margin:0;text-align:center;opacity:0;visibility:hidden;transition:opacity .5s,visibility .5s}
 .show figure.on{opacity:1;visibility:visible}.show svg{width:100%;height:min(34vh,260px);fill:initial;stroke:none}.show figcaption{font:700 20px Sora,system-ui,sans-serif;color:#fff}
@@ -64,7 +68,7 @@ li{padding:13px;border-radius:14px}li.ghost{height:64px;animation:pulse 1s ease-
 .on .draw{stroke-dasharray:36;animation:dash .5s both}.on .bob{animation:bob 2s ease-in-out infinite}
 @keyframes grow{from{transform:scaleX(0)}}@keyframes rise{from{transform:scaleY(0)}}@keyframes dash{from{stroke-dashoffset:36;opacity:0}}@keyframes bob{50%{transform:translateY(-7px)}}
 @media (prefers-reduced-motion:reduce){.show *{animation:none!important;transition:none!important}}
-#splash{position:fixed;inset:0;z-index:50;background:#23694f;color:#fff;display:grid;place-content:center;justify-items:center;gap:12px;font:700 26px Sora,system-ui,sans-serif;animation:gone .3s 1.2s forwards}
+#splash{position:fixed;inset:0;z-index:50;background:#135e52;color:#fff;display:grid;place-content:center;justify-items:center;gap:12px;font:700 26px Sora,system-ui,sans-serif;animation:gone .3s 1.2s forwards}
 #splash svg{width:120px;height:120px;stroke:none}#splash .capd{fill:#fff;animation:drop .6s both}#splash .bookd{fill:#f2c94c}
 #splash span{animation:fade .5s .5s both}
 #view>*{animation:fade .2s both}#view:has(#timer)>*{animation:none}
@@ -87,7 +91,7 @@ button.busy::after{content:'';display:inline-block;width:14px;height:14px;margin
 </head>
 <body>
 <div id="splash" onclick="this.remove()" aria-hidden="true"><svg viewBox="0 0 100 100"><g class="capd"><path d="M50 15L84 31 50 47 16 31zM31 42l19 9 19-9v12l-10 6H41l-10-6z"/></g><path class="bookd" d="M22 62l26 8v14l-26-8zM78 62l-26 8v14l26-8z"/></svg><span>Smart Teacher Pro</span></div>
-<header><div class="badge"></div><div><b>SMART TEACHER <em>PRO</em></b><small id="who"></small></div><button type="button" id="bell" aria-label="Notifications" hidden></button></header>
+<header><div class="badge"></div><div><b>SMART TEACHER <em>PRO</em></b><i class="flag"><u></u><u></u><u></u></i><small id="who"></small></div><button type="button" id="bell" aria-label="Notifications" hidden></button></header>
 <div id="offline" role="alert" hidden>No internet connection</div>
 <main>
 <p id="msg" role="status">Loading…</p>
@@ -240,7 +244,7 @@ function landing() {
     ['Mark and give feedback', `<rect x="50" y="18" width="130" height="144" rx="12" ${W}/>${lines(66, 42, 5, 70)}<g fill="none" stroke="#e0a800" stroke-width="6" stroke-linecap="round">${[0, 1, 2].map(i => `<path class="draw" style="animation-delay:${.6 + i * .6}s" d="M148 ${44 + i * 32}l7 7 13-15"/>`).join('')}</g>`],
     ['Track your progress', `${[0, 1, 2, 3].map(i => `<rect class="rise" style="animation-delay:${i * .25}s" x="${40 + i * 42}" y="${120 - i * 24}" width="30" height="${40 + i * 24}" rx="5" ${i % 2 ? G : W}/>`).join('')}<g class="bob"><path d="M115 8l44 18-44 18-44-18z" ${W}/><path d="M92 38v14c14 9 32 9 46 0V38l-23 10z" ${W}/></g><rect x="24" y="160" width="182" height="6" rx="3" ${W}/>`]
   ];
-  view.innerHTML = `<div class="logo"><div class="badge">${logo}</div><div>SMART TEACHER <span style="color:#23694f">PRO</span></div></div>
+  view.innerHTML = `<div class="logo"><div class="badge">${logo}</div><div>SMART TEACHER <span style="color:#135e52">PRO</span><i class="flag"><u></u><u></u><u></u></i></div></div>
     <div class="show">${slides.map(([t, art]) => `<figure><svg viewBox="0 0 230 180" role="img" aria-label="${t}">${art}</svg><figcaption>${t}</figcaption></figure>`).join('')}</div>
     <div class="dots">${slides.map((x, i) => `<button type="button" aria-label="Picture ${i + 1}"></button>`).join('')}</div>
     <button class="pick first" data-r="student">${icon('people')}<div>Student sign in<small>Email and password</small></div></button>
@@ -654,7 +658,7 @@ async function gradebook(cl) {
   const c = await loadClass(cl.id);
   const list = check(await db.rpc('gradebook', { p_class: c.id }));
   const totals = list.map(st => grade(c, st).total).filter(t => t !== null);
-  view.innerHTML = `<h2>Gradebook: ${h(c.name)}</h2><p>${h(c.subject)}. Class average: ${totals.length ? Math.round(totals.reduce((a, b) => a + b, 0) * 10 / totals.length) / 10 + '%' : 'none yet'}</p><ul></ul>`;
+  view.innerHTML = `<h2 class="sand">Gradebook: ${h(c.name)}</h2><p>${h(c.subject)}. Class average: ${totals.length ? Math.round(totals.reduce((a, b) => a + b, 0) * 10 / totals.length) / 10 + '%' : 'none yet'}</p><ul></ul>`;
   const ul = view.querySelector('ul');
   list.forEach(st => { const li = report(c, st); li.append(btn('Comment', () => comment(c, st))); ul.append(li); });
   view.append(btn('Record marks (practical, project, coursework)', () => records(c), false), btn('Grading settings', () => settings(c)),
@@ -713,7 +717,7 @@ function settings(c) {
 async function myGrades(cl) {
   const c = await loadClass(cl.id);
   const list = check(await db.rpc('gradebook', { p_class: c.id }));
-  view.innerHTML = `<h2>My grades: ${h(c.name)}</h2><ul></ul>`;
+  view.innerHTML = `<h2 class="sand">My grades: ${h(c.name)}</h2><ul></ul>`;
   view.querySelector('ul').append(...list.map(st => report(c, st)));
   view.append(btn('Print or save as PDF', () => print()), btn('Back', () => classScreen(cl, false)));
 }
@@ -836,7 +840,7 @@ async function classScreen(c, lect) {
 
 async function workBranch(c, lect, asg) {
   header(asg ? 'Assignments' : 'Tests and exams', () => classScreen(c, lect));
-  view.insertAdjacentHTML('beforeend', `<p>${h(c.name)}</p>`);
+  view.insertAdjacentHTML('beforeend', `<p class="mint">${h(c.name)}</p>`);
   if (lect) view.append(btn(asg ? '+ New assignment' : '+ New test or exam', () => newWork(c, asg), false));
   view.insertAdjacentHTML('beforeend', '<ul></ul>');
   const list = view.querySelector('ul'), key = `${me.id}:${c.id}:${asg}`;
@@ -1051,6 +1055,10 @@ async function take(a) {
   };
   keep(false); clock = setInterval(tick, 1000); syncing = setInterval(sync, 4000); tick();
   document.addEventListener('visibilitychange', left);
+  busyWork = { exam, live: () => !done && form.isConnected, leave: async () => {
+    if (exam) return finish('left');
+    await sync(); clearInterval(clock); clearInterval(syncing); document.removeEventListener('visibilitychange', left); home();
+  } };
   form.onsubmit = async e => { e.preventDefault(); const u = unanswered(); if (await ask(`${u ? u + ' unanswered. ' : ''}Submit your answers? You cannot change them afterwards.`, 'Yes, submit')) finish('student'); };
   if (exam) watch(true);
 }
@@ -1141,6 +1149,39 @@ function aiForm(c, a) {
     await editor(c, a); say(`${rows.length} questions drafted. Check each one before publishing.`);
   });
 }
+
+// Phone Back button: previous screen, and press twice to exit or to leave work
+let busyWork = null, backAt = 0, trail = [];
+['home', 'landing', 'authScreen', 'classes', 'classScreen', 'workBranch', 'newWork', 'editor', 'aiForm', 'pick', 'marking', 'intro', 'register', 'students', 'myAttendance',
+  'classList', 'manageClass', 'archivedClasses', 'gradebook', 'records', 'entry', 'settings', 'comment', 'myGrades', 'plan', 'planner', 'workList', 'more', 'bank', 'bankForm',
+  'reports', 'results', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
+  const fn = window[name];
+  if (typeof fn !== 'function') return;
+  window[name] = (...args) => {
+    const key = name + ':' + (args[0]?.id ?? (Array.isArray(args[0]) ? args[0].join() : '')) + (name === 'workBranch' ? args[2] : '');
+    if (name === 'home' || name === 'landing') trail = [];
+    const at = trail.findIndex(x => x.key === key);
+    if (at >= 0) trail.length = at;
+    trail.push({ key, run: () => window[name](...args) });
+    return fn(...args);
+  };
+});
+const guard = () => { if (history.state?.stp !== 1) history.pushState({ stp: 1 }, ''); };
+addEventListener('click', guard, true); addEventListener('touchstart', guard, true);
+history.replaceState({ stp: 0 }, ''); guard();
+addEventListener('popstate', () => {
+  const twice = Date.now() - backAt < 2000;
+  if (busyWork?.live()) {
+    guard();
+    if (twice) { backAt = 0; return busyWork.leave(); }
+    backAt = Date.now();
+    return say(busyWork.exam ? 'Press back again to submit and leave' : 'Press back again to leave. Your answers are saved.');
+  }
+  if (trail.length > 1) { guard(); trail.pop(); return Promise.resolve(trail.at(-1).run()).catch(e => say(e.message)); }
+  // Home or welcome screen: the next press within 2 seconds leaves the app
+  say('Press back again to exit');
+  setTimeout(guard, 2000);
+});
 
 (async () => {
   try {

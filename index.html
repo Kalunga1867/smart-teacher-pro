@@ -67,6 +67,13 @@ body{font-size:14px}h2{font-size:19px}input,select,textarea{font-size:16px}li sp
 button.link{background:none;color:var(--board)}.foot{text-align:center;color:var(--soft);font-size:12px}
 .who{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}.who>span{width:48px;height:48px;border-radius:50%;background:var(--board);color:#fff;display:grid;place-items:center;flex:none}.who small{display:block;color:var(--soft)}
 #exit button,#exit svg{color:#c8371f}.steps{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+li,.tiles button,.menu,.stats div,.who{box-shadow:0 3px 12px #0000000d}
+#view>form{background:var(--card);border-radius:22px;padding:4px 16px 16px;box-shadow:0 8px 24px #0001;margin:12px 0}#view>form.exam{box-shadow:none;background:none;padding:0}
+button.danger,.bad{color:#c8371f}.bad{font-weight:700}
+#drawer{position:fixed;inset:0;z-index:20;background:#0007;animation:fade .25s}#drawer aside{position:absolute;top:0;bottom:0;right:0;width:76%;max-width:360px;overflow-y:auto;background:var(--bg);padding:16px 14px;box-shadow:-8px 0 24px #0003;animation:slide .25s ease-out}
+@keyframes slide{from{transform:translateX(100%)}}@keyframes flip{from{transform:perspective(900px) rotateY(75deg);opacity:0}}
+.flip{animation:flip .4s ease-out}
+@media (prefers-reduced-motion:reduce){#drawer,#drawer aside,.flip{animation:none!important}}
 [hidden]{display:none!important}
 .show{display:grid;margin-top:16px}.show figure{grid-area:1/1;margin:0;text-align:center;opacity:0;visibility:hidden;transition:opacity .5s,visibility .5s}
 .show figure.on{opacity:1;visibility:visible}.show svg{width:100%;height:min(34vh,260px);fill:initial;stroke:none}.show figcaption{font:700 20px Sora,system-ui,sans-serif;color:#fff}
@@ -157,7 +164,7 @@ function authScreen() {
   <button type="button" class="link" id="privacy">Privacy notice</button></div>
   <p class="foot">Built for Zambian institutions</p>`;
   view.querySelector('.back').onclick = () => landing();
-  view.querySelectorAll('[data-m]').forEach(x => { x.classList.toggle('on', x.dataset.m === mode); x.onclick = () => { mode = x.dataset.m; say(''); authScreen(); }; });
+  view.querySelectorAll('[data-m]').forEach(x => { x.classList.toggle('on', x.dataset.m === mode); x.onclick = () => { mode = x.dataset.m; say(''); authScreen(); flip(view.querySelector('.card')); }; });
   document.getElementById('privacy').onclick = () => help(authScreen);
   view.querySelectorAll('input[type=password]').forEach(input => {
     const wrap = document.createElement('div'), eye = document.createElement('button');
@@ -401,7 +408,7 @@ async function onlineHome() {
     .forEach(([i, t, fn]) => { const b = btn('', fn); b.innerHTML = icon(i) + t; view.querySelector('.tiles').append(b); });
   const ul = view.querySelector('ul');
   if (!work.length) ul.textContent = 'Nothing yet.';
-  work.slice(0, 3).forEach(a => ul.append(row(a.title, `${a.classes.name}, ${a.kind}`, btn('Open', () => lect ? classScreen(a.classes, lect) : intro(a)))));
+  work.filter(a => !(lect && a.results_released)).slice(0, 3).forEach(a => ul.append(row(a.title, `${a.classes.name}, ${a.kind}`, btn('Open', () => lect ? classScreen(a.classes, lect) : intro(a)))));
   bar();
   if (access?.state === 'grace') view.querySelector('.hero').before(row('Contract ended', `You can view and download records until ${access.last_day}. Nothing new can be started.`));
   const notes = await db.rpc('notifications');
@@ -545,9 +552,17 @@ function help(back = more) {
 
 function more() {
   const lect = me.role === 'lecturer';
-  view.innerHTML = `<h2>More</h2><div class="who"><span>${icon(lect ? 'cap' : 'reader')}</span><div><b>${h(me.full_name)}</b><small>${lect ? 'Lecturer' : 'Student'}${me.institutions?.name ? ', ' + h(me.institutions.name) : ''}</small></div></div><div class="menu" id="items"></div><br><div class="menu" id="exit"></div>`;
+  closeDrawer();
+  const drawer = document.createElement('div');
+  drawer.id = 'drawer';
+  drawer.innerHTML = `<aside role="dialog" aria-label="More"><h2>More</h2><div class="who"><span>${icon(lect ? 'cap' : 'reader')}</span><div><b>${h(me.full_name)}</b><small>${lect ? 'Lecturer' : 'Student'}${me.institutions?.name ? ', ' + h(me.institutions.name) : ''}</small></div></div><div class="menu" id="items"></div><br><div class="menu" id="exit"></div></aside>`;
+  document.body.append(drawer);
+  let x = 0;
+  drawer.onclick = e => { if (e.target === drawer) closeDrawer(); };
+  drawer.ontouchstart = e => { x = e.touches[0].clientX; };
+  drawer.ontouchend = e => { if (e.changedTouches[0].clientX - x > 60) closeDrawer(); };
   const item = (box, i, title, info, run) => {
-    const b = btn('', run); b.className = '';
+    const b = btn('', () => { closeDrawer(); return run(); }); b.className = '';
     b.innerHTML = `${icon(i)}<span>${title}<small>${info}</small></span>${info ? '<i>›</i>' : ''}`;
     document.getElementById(box).append(b);
   };
@@ -564,9 +579,16 @@ function more() {
 }
 
 const h = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const closeDrawer = () => document.getElementById('drawer')?.remove();
+function flip(el) {
+  if (!el) return;
+  el.classList.remove('flip'); void el.offsetWidth; el.classList.add('flip');
+  el.onanimationend = e => { if (e.target === el) el.classList.remove('flip'); };
+}
 function btn(text, fn, plain = true) {
   const b = document.createElement('button');
   b.type = 'button'; b.textContent = text; if (plain) b.className = 'plain';
+  if (/^(Delete|Remove|Sign out|Log out|Suspend)/.test(text)) b.className = 'plain danger';
   b.onclick = async () => { b.disabled = true; b.classList.add('busy'); say(''); try { await fn(); } catch (e) { say(e.message); } b.disabled = false; b.classList.remove('busy'); };
   return b;
 }
@@ -740,6 +762,7 @@ async function myGrades(cl) {
   const c = await loadClass(cl.id);
   const list = check(await db.rpc('gradebook', { p_class: c.id }));
   view.innerHTML = `<h2 class="sand">My grades: ${h(c.name)}</h2><ul></ul>`;
+  flip(view);
   view.querySelector('ul').append(...list.map(st => report(c, st)));
   view.append(btn('Print or save as PDF', () => print()), btn('Back', () => classScreen(cl, false)));
 }
@@ -909,6 +932,7 @@ function oneAtATime(form) {
 
 async function classScreen(c, lect) {
   header(c.name, lect ? classes : home);
+  flip(view);
   view.insertAdjacentHTML('beforeend', '<p id="info"></p><div class="tiles two"></div>');
   const tiles = lect ? [['live', 'Live class', () => links(c, true, 'live')], ['note', 'Notes', () => links(c, true, 'notes')], ['exam', 'Tests and exams', () => workBranch(c, true, false)], ['work', 'Assignments', () => workBranch(c, true, true)],
       ['plan', 'Attendance', () => register(c)], ['people', 'Students', () => students(c)], ['cap', 'Results', () => gradebook(c)],
@@ -1160,7 +1184,7 @@ async function marking(c, a) {
     const f = document.createElement('form');
     const ans = (t?.answers || []).sort((x, y) => x.questions.position - y.questions.position);
     const status = !t ? 'Not started' : t.submitted_at ? `Submitted ${when(t.submitted_at)}. Score ${t.score}${t.late ? ', late' : ''}${a.kind === 'exam' ? `. ${reasons[t.end_reason] || 'Reason not recorded'}. Warnings: ${t.warnings}` : ''}` : `Writing. Started ${when(t.started_at)}`;
-    f.innerHTML = `<h3>${h(e.profiles.full_name)} (${h(e.profiles.student_id)})</h3><p>${h(status)}</p>` +
+    f.innerHTML = `<h3>${h(e.profiles.full_name)} (${h(e.profiles.student_id)})</h3><p class="${a.kind === 'exam' && t?.submitted_at && (t.warnings > 0 || !['student', 'time'].includes(t.end_reason)) ? 'bad' : ''}">${h(status)}</p>` +
       ans.map((n, i) => `<p><strong>${h(n.questions.prompt)}</strong><br>${h(n.response || 'No answer')}${n.questions.correct_answer ? `<br><small>Correct: ${h(n.questions.correct_answer)}</small>` : ''}</p>
       <input type="number" step="any" min="0" max="${n.questions.marks}" value="${n.marks_awarded ?? ''}" placeholder="Marks out of ${n.questions.marks}" data-m="${i}">
       <input value="${h(n.feedback)}" placeholder="Feedback" data-f="${i}">`).join('') + (ans.length ? '<button>Save marks</button>' : '');
@@ -1191,6 +1215,7 @@ async function marking(c, a) {
 async function results() {
   const list = check(await db.rpc('my_results'));
   view.innerHTML = '<h2>My results</h2><ul></ul>';
+  flip(view);
   const ul = view.querySelector('ul');
   if (!list.length) ul.textContent = 'You have not submitted any work yet.';
   list.forEach(r => {
@@ -1238,7 +1263,7 @@ function aiForm(c, a) {
 // Phone Back button: previous screen, and press twice to exit or to leave work
 let busyWork = null, backAt = 0, trail = [];
 ['home', 'landing', 'authScreen', 'classes', 'classScreen', 'workBranch', 'newWork', 'editor', 'aiForm', 'pick', 'marking', 'intro', 'register', 'students', 'myAttendance',
-  'classList', 'manageClass', 'archivedClasses', 'gradebook', 'records', 'entry', 'settings', 'comment', 'myGrades', 'plan', 'planner', 'workList', 'more', 'bank', 'bankForm',
+  'classList', 'manageClass', 'archivedClasses', 'gradebook', 'records', 'entry', 'settings', 'comment', 'myGrades', 'plan', 'planner', 'workList', 'bank', 'bankForm',
   'reports', 'results', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
   const fn = window[name];
   if (typeof fn !== 'function') return;
@@ -1255,6 +1280,7 @@ const guard = () => { if (history.state?.stp !== 1) history.pushState({ stp: 1 }
 addEventListener('click', guard, true); addEventListener('touchstart', guard, true);
 history.replaceState({ stp: 0 }, ''); guard();
 addEventListener('popstate', () => {
+  if (document.getElementById('drawer')) { guard(); return closeDrawer(); }
   const twice = Date.now() - backAt < 2000;
   if (busyWork?.live()) {
     guard();

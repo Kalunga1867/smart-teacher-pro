@@ -223,6 +223,8 @@ const paths = {
   plan: 'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4',
   home: 'M3 11l9-8 9 8M5 10v11h14V10',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
+  live: 'M3 6h12v12H3zM15 10l6-3v10l-6-3',
+  note: 'M6 3h9l4 4v14H6zM9 11h7M9 15h7',
   bell: 'M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4',
   person: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-5 4-7 8-7s8 2 8 7',
   out: 'M14 4h6v16h-6M4 12h11M11 8l4 4-4 4'
@@ -823,13 +825,41 @@ function header(title, back) {
   view.querySelector('.back').onclick = () => Promise.resolve(back()).catch(e => say(e.message));
 }
 
+async function links(c, lect, kind) {
+  const live = kind === 'live';
+  const list = check(await db.from('class_links').select('*').eq('class_id', c.id).eq('kind', kind).order(live ? 'starts_at' : 'created_at', { ascending: live }));
+  header(live ? 'Live class' : 'Notes', () => classScreen(c, lect));
+  view.insertAdjacentHTML('beforeend', `<p>${h(c.name)}${live ? '. Keep your camera off to save data.' : ''}</p>` + (lect ? `<form>
+    ${field('ltitle', 'Title')}${field('url', live ? 'Google Meet link' : 'Google Drive link')}
+    ${live ? field('start', 'Date and time, Lusaka', 'datetime-local') : ''}<button>${live ? 'Add class' : 'Add notes'}</button></form>` : '') + '<ul></ul>');
+  const ul = view.querySelector('ul');
+  // A class stays listed for 3 hours after it starts
+  const items = live && !lect ? list.filter(x => Date.parse(x.starts_at) > Date.now() - 108e5) : list;
+  if (!items.length) ul.textContent = live ? 'No live class is scheduled.' : 'No notes yet.';
+  items.forEach(x => {
+    const open = document.createElement('button');
+    open.type = 'button'; open.textContent = live ? 'Join' : 'Open';
+    open.onclick = () => window.open(x.url, '_blank', 'noopener');
+    const li = row(x.title, live ? when(x.starts_at) : '', open);
+    if (lect) li.append(btn('Delete', async () => { if (!await ask('Delete this link?', 'Delete')) return; check(await db.from('class_links').delete().eq('id', x.id)); await links(c, lect, kind); }));
+    ul.append(li);
+  });
+  if (lect) onSubmit(async () => {
+    let url = val('url');
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    url = url.replace(/^http:/i, 'https:');
+    check(await db.from('class_links').insert({ class_id: c.id, kind, title: val('ltitle'), url, starts_at: live ? lusaka(val('start')) : null }));
+    await links(c, lect, kind);
+  });
+}
+
 async function classScreen(c, lect) {
   header(c.name, lect ? classes : home);
   view.insertAdjacentHTML('beforeend', '<p id="info"></p><div class="tiles two"></div>');
-  const tiles = lect ? [['exam', 'Tests and exams', () => workBranch(c, true, false)], ['work', 'Assignments', () => workBranch(c, true, true)],
+  const tiles = lect ? [['live', 'Live class', () => links(c, true, 'live')], ['note', 'Notes', () => links(c, true, 'notes')], ['exam', 'Tests and exams', () => workBranch(c, true, false)], ['work', 'Assignments', () => workBranch(c, true, true)],
       ['plan', 'Attendance', () => register(c)], ['people', 'Students', () => students(c)], ['cap', 'Results', () => gradebook(c)],
       ['book', 'Lesson planner', () => plan(c)], ['work', 'Class list', () => classList(c)], ['more', 'Settings', () => manageClass(c)]]
-    : [['exam', 'Tests and exams', () => workBranch(c, false, false)], ['work', 'Assignments', () => workBranch(c, false, true)],
+    : [['live', 'Live class', () => links(c, false, 'live')], ['note', 'Notes', () => links(c, false, 'notes')], ['exam', 'Tests and exams', () => workBranch(c, false, false)], ['work', 'Assignments', () => workBranch(c, false, true)],
       ['plan', 'My attendance', () => myAttendance(c)], ['cap', 'My results', () => myGrades(c)]];
   tiles.forEach(([i, t, fn]) => { const x = btn('', fn); x.innerHTML = icon(i) + `<span>${t}</span>`; view.querySelector('.tiles').append(x); });
   if (!lect) return;
@@ -1154,11 +1184,11 @@ function aiForm(c, a) {
 let busyWork = null, backAt = 0, trail = [];
 ['home', 'landing', 'authScreen', 'classes', 'classScreen', 'workBranch', 'newWork', 'editor', 'aiForm', 'pick', 'marking', 'intro', 'register', 'students', 'myAttendance',
   'classList', 'manageClass', 'archivedClasses', 'gradebook', 'records', 'entry', 'settings', 'comment', 'myGrades', 'plan', 'planner', 'workList', 'more', 'bank', 'bankForm',
-  'reports', 'results', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
+  'reports', 'results', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
   const fn = window[name];
   if (typeof fn !== 'function') return;
   window[name] = (...args) => {
-    const key = name + ':' + (args[0]?.id ?? (Array.isArray(args[0]) ? args[0].join() : '')) + (name === 'workBranch' ? args[2] : '');
+    const key = name + ':' + (args[0]?.id ?? (Array.isArray(args[0]) ? args[0].join() : '')) + (['workBranch', 'links'].includes(name) ? args[2] : '');
     if (name === 'home' || name === 'landing') trail = [];
     const at = trail.findIndex(x => x.key === key);
     if (at >= 0) trail.length = at;

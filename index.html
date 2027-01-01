@@ -113,6 +113,7 @@ button.busy::after{content:'';display:inline-block;width:14px;height:14px;margin
 </main>
 <nav hidden></nav>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="paper.js"></script>
 <script>
 const view = document.getElementById('view');
 const msg = document.getElementById('msg');
@@ -309,6 +310,7 @@ async function keepCopy() {
   const lect = me.role === 'lecturer';
   const copy = { uid: me.id, lect, name: me.full_name, at: new Date().toISOString() };
   copy.classes = check(await db.from('classes').select('id, name').order('name'));
+  if (lect) copy.lessons = check(await db.from('lessons').select('class_id, day, topic, objectives').order('day'));
   if (lect) for (const c of copy.classes) c.students = (await roster(c)).map(e => ({ id: e.student_id, name: e.profiles.full_name, sid: e.profiles.student_id }));
   else {
     copy.work = check(await db.from('assessments').select('title, kind, closes_at'));
@@ -339,7 +341,8 @@ function offlineHome() {
   if (!c) { view.innerHTML = '<h2>No internet</h2><p>Connect once and log in, so the app can save a copy for offline use.</p>'; view.append(btn('Try again', home)); return; }
   view.innerHTML = `<div id="offline-home"><h2>Offline: ${h(c.name)}</h2><p>Saved ${when(c.at)}. Exams, marking and AI need internet.</p><p>${(load('stp_att') || []).length} register(s) waiting to be sent.</p><ul></ul></div>`;
   const ul = view.querySelector('ul');
-  if (c.lect) ul.append(...c.classes.map(k => row(k.name, `${k.students.length} students`, btn('Take attendance', () => offlineRegister(k), false))));
+  if (c.lect) ul.append(...c.classes.map(k => row(k.name, `${k.students.length} students`, btn('Take attendance', () => offlineRegister(k), false), btn('Printed exam and scanning', () => { me = { id: c.uid, role: 'lecturer' }; return paperForm(k); }),
+    btn('Lesson plans', () => { header(k.name, offlineHome); view.insertAdjacentHTML('beforeend', (c.lessons || []).filter(l => l.class_id === k.id).map(l => `<div class="card"><b>${h(l.day)}: ${h(l.topic)}</b><p>${h(l.objectives)}</p></div>`).join('') || '<p>No lesson plans saved.</p>'); }))));
   else ul.append(...c.classes.map(k => row(k.name, 'Class')), ...(c.work || []).map(w => row(w.title, w.closes_at ? `${w.kind}, closes ${when(w.closes_at)}` : w.kind)), ...(c.results || []).map(r => row(r.title, `Score ${r.score} out of ${r.out_of}`)));
   view.append(btn('Try again', home));
 }
@@ -367,6 +370,7 @@ async function home() {
   if (!navigator.onLine) return offlineHome();
   try {
     await sendRegisters();
+    await window.sendScans?.();
     await onlineHome();
     if (me && document.querySelector('.hero')) keepCopy().catch(() => {});
   } catch (e) {
@@ -991,7 +995,8 @@ async function reviews() {
     const box = document.createElement('div');
     box.className = 'card';
     box.innerHTML = `<b>${h(x.title)}</b><p>${h(x.class)}, ${h(x.lecturer)}. ${{ hod: 'Waiting for you', admin: 'With management', released: 'Released' }[x.stage]}</p>` +
-      x.rows.map(r => `<div>${h(r.student_id)} ${h(r.name)}: ${r.score ?? '-'} / ${x.out_of}</div>`).join('');
+      x.rows.map(r => `<div>${h(r.student_id)} ${h(r.name)}: ${r.score ?? '-'} / ${x.out_of}</div>`).join('') +
+      x.history.map(e => `<p><small>${h(e.action)}: ${h(e.by)}, ${when(e.at)}${e.note ? '. ' + h(e.note) : ''}</small></p>`).join('');
     if (x.stage === 'hod') {
       box.insertAdjacentHTML('beforeend', '<input placeholder="Reason, if returning" aria-label="Reason">');
       const act = ok => async () => { check(await db.rpc('review_exam', { p_assessment: x.id, p_ok: ok, p_note: box.querySelector('input').value })); await reviews(); };
@@ -1037,7 +1042,7 @@ async function classScreen(c, lect) {
   view.insertAdjacentHTML('beforeend', '<p id="info"></p><div class="tiles two"></div>');
   const tiles = lect ? [['live', 'Live class', () => links(c, true, 'live')], ['note', 'Notes', () => links(c, true, 'notes')], ['exam', 'Tests and exams', () => workBranch(c, true, false)], ['work', 'Assignments', () => workBranch(c, true, true)],
       ['plan', 'Attendance', () => register(c)], ['people', 'Students', () => students(c)], ['cap', 'Results', () => classResults(c)],
-      ['book', 'Lesson planner', () => plan(c)], ['work', 'Class list', () => classList(c)], ['more', 'Settings', () => manageClass(c)]]
+      ['book', 'Lesson planner', () => plan(c)], ['note', 'Printed exam', () => paperForm(c)], ['work', 'Class list', () => classList(c)], ['more', 'Settings', () => manageClass(c)]]
     : [['live', 'Live class', () => links(c, false, 'live')], ['note', 'Notes', () => links(c, false, 'notes')], ['exam', 'Tests and exams', () => workBranch(c, false, false)], ['work', 'Assignments', () => workBranch(c, false, true)],
       ['plan', 'My attendance', () => myAttendance(c)], ['cap', 'My results', () => results(c)]];
   tiles.forEach(([i, t, fn]) => { const x = btn('', fn); x.innerHTML = icon(i) + `<span>${t}</span>`; view.querySelector('.tiles').append(x); });
@@ -1280,6 +1285,10 @@ async function marking(c, a) {
   a = check(await db.from('assessments').select('*').eq('id', a.id).single());
   view.innerHTML = `<h2>${h(a.title)}</h2>`;
   if (a.is_final) view.insertAdjacentHTML('beforeend', `<p><b>Final exam: ${{ lecturer: 'with you for marking', hod: 'with the HOD', admin: 'with management', released: 'released' }[a.stage]}</b></p>${a.return_note ? `<p class="bad">Returned: ${h(a.return_note)}</p>` : ''}`);
+  if (a.is_final) {
+    const past = check(await db.rpc('exam_history', { p_assessment: a.id }));
+    view.insertAdjacentHTML('beforeend', past.map(e => `<p>${h(e.action)}: ${h(e.by)}, ${when(e.at)}</p>`).join(''));
+  }
   view.append(btn('Refresh', () => marking(c, a)));
   if (!class_.length) view.insertAdjacentHTML('beforeend', '<p>No students have joined this class.</p>');
   class_.forEach(e => {
@@ -1430,7 +1439,7 @@ function aiForm(c, a) {
 let busyWork = null, backAt = 0, trail = [];
 ['home', 'landing', 'authScreen', 'classes', 'classScreen', 'workBranch', 'newWork', 'editor', 'aiForm', 'pick', 'marking', 'intro', 'register', 'students', 'myAttendance',
   'classList', 'manageClass', 'archivedClasses', 'gradebook', 'records', 'entry', 'settings', 'comment', 'myGrades', 'plan', 'planner', 'workList', 'bank', 'bankForm',
-  'myDepartment', 'reviews', 'finalChoice', 'reports', 'results', 'resultGroup', 'resultDetail', 'classResults', 'classGroup', 'scores', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
+  'myDepartment', 'paperForm', 'paperScan', 'reviews', 'finalChoice', 'reports', 'results', 'resultGroup', 'resultDetail', 'classResults', 'classGroup', 'scores', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
   const fn = window[name];
   if (typeof fn !== 'function') return;
   window[name] = (...args) => {

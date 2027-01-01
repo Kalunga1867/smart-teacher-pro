@@ -84,6 +84,7 @@ async function finals() {
       const act = ok => async () => { if (ok && !confirm('Release these results to students?')) return; await run('review_exam', { p_assessment: x.id, p_ok: ok, p_note: box.querySelector('input').value }); await home(); };
       box.append(btn('Release to students', act(true)), btn('Return to lecturer', act(false)));
     }
+    if (x.history.length) box.insertAdjacentHTML('beforeend', `<details><summary>History</summary>${x.history.map(e => `<p>${h(e.action)}: ${h(e.by)}, ${new Date(e.at).toLocaleString('en-GB', { timeZone: 'Africa/Lusaka' })}${e.note ? '. ' + h(e.note) : ''}</p>`).join('')}</details>`);
     x.changes.forEach(m => {
       box.insertAdjacentHTML('beforeend', `<p>Change for ${h(m.student)}: ${m.old} to ${m.new}. Reason: ${h(m.reason)}. ${new Date(m.at).toLocaleString('en-GB', { timeZone: 'Africa/Lusaka' })} (${m.status === 'admin' ? 'waiting for you' : m.status === 'hod' ? 'with the HOD' : m.status})</p>`);
       if (m.status === 'admin') for (const [t, ok] of [['Approve change', true], ['Reject change', false]]) box.append(btn(t, async () => { await run('decide_change', { p_id: m.id, p_ok: ok }); await home(); }));
@@ -126,14 +127,18 @@ async function home() {
       <details><summary>Unused lecturer codes (${unused.length})</summary>${unused.map(c => `<div><code>${h(c.code)}</code></div>`).join('')}</details>
       <input id="c${n}" type="number" min="1" max="30" placeholder="How many new codes" aria-label="How many new codes">`);
     box.append(btn('Save department', async () => { await run('admin_department', { p_id: d.id, p_name: val('d' + n), p_hod: val('h' + n) || null }); await home(); msg.textContent = 'Saved.'; }),
-      btn('Create lecturer codes', async () => { await run('make_codes', { p_dept: d.id, p_count: Number(val('c' + n)) || 1 }); await home(); }));
+      btn('Create lecturer codes', async () => { await run('make_codes', { p_dept: d.id, p_count: Number(val('c' + n)) || 1 }); await home(); }),
+      btn('Delete department', async () => { if (!confirm(`Delete ${d.name}? Lecturers and their classes are kept.`)) return; await run('admin_delete_department', { p_id: d.id }); await home(); }));
     view.append(box);
   });
   const staff = el('section', `<b>Lecturers (${o.lecturers.length})</b>`);
   o.lecturers.forEach(l => {
     const row = el('label', `${h(l.name)}<select>${options(o.departments, l.department_id, 'No department')}</select>`);
     row.querySelector('select').onchange = async e => { try { await run('admin_assign', { p_lecturer: l.id, p_dept: e.target.value || null }); await home(); msg.textContent = 'Saved.'; } catch (x) { msg.textContent = x.message; } };
-    staff.append(row);
+    staff.append(row, btn(l.removed ? `Restore ${l.name}` : `Remove ${l.name}`, async () => {
+      if (!confirm(l.removed ? `Let ${l.name} use the app again?` : `Stop ${l.name} using the app? Classes and marks are kept.`)) return;
+      await run('admin_remove_lecturer', { p_id: l.id, p_removed: !l.removed }); await home();
+    }));
   });
   view.append(staff);
   await finals();

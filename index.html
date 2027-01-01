@@ -774,6 +774,7 @@ async function myGrades(cl) {
 async function alerts() {
   const list = check(await db.rpc('notifications'));
   if (me.role === 'lecturer') list.unshift(...check(await db.rpc('join_alerts')));
+  else list.unshift(...check(await db.rpc('my_updates')));
   page('Notifications', 'Nothing new.', list.map(n => row(n.title, n.info, btn('Open', () => openNote(n)))));
   view.append(btn('Back', home));
 }
@@ -971,7 +972,29 @@ async function myDepartment() {
   header(d.name, home);
   view.insertAdjacentHTML('beforeend', `<h3>Lecturers</h3><ul></ul><h3>Unused lecturer codes</h3><p>${d.codes.map(h).join('<br>') || 'None'}</p>`);
   view.querySelector('ul').append(...d.lecturers.map(l => row(l.name, `${l.email || ''}. ${l.classes} classes`)));
-  view.append(btn('Create one lecturer code', async () => { check(await db.rpc('make_codes', { p_dept: d.id, p_count: 1 })); await myDepartment(); }, false));
+  view.append(btn('Final exam results', reviews, false), btn('Create one lecturer code', async () => { check(await db.rpc('make_codes', { p_dept: d.id, p_count: 1 })); await myDepartment(); }, false));
+}
+
+async function reviews() {
+  const list = check(await db.rpc('review_list')).filter(x => x.level === 'hod');
+  header('Final exam results', myDepartment);
+  if (!list.length) view.insertAdjacentHTML('beforeend', '<p>Nothing has been sent to you yet.</p>');
+  list.forEach(x => {
+    const box = document.createElement('div');
+    box.className = 'card';
+    box.innerHTML = `<b>${h(x.title)}</b><p>${h(x.class)}, ${h(x.lecturer)}. ${{ hod: 'Waiting for you', admin: 'With management', released: 'Released' }[x.stage]}</p>` +
+      x.rows.map(r => `<div>${h(r.student_id)} ${h(r.name)}: ${r.score ?? '-'} / ${x.out_of}</div>`).join('');
+    if (x.stage === 'hod') {
+      box.insertAdjacentHTML('beforeend', '<input placeholder="Reason, if returning" aria-label="Reason">');
+      const act = ok => async () => { check(await db.rpc('review_exam', { p_assessment: x.id, p_ok: ok, p_note: box.querySelector('input').value })); await reviews(); };
+      box.append(btn('Approve and send to management', act(true), false), btn('Return to lecturer', act(false)));
+    }
+    x.changes.forEach(m => {
+      box.insertAdjacentHTML('beforeend', `<p>Change for ${h(m.student)}: ${m.old} to ${m.new}. Reason: ${h(m.reason)} (${m.status === 'hod' ? 'waiting for you' : m.status === 'admin' ? 'with management' : m.status})</p>`);
+      if (m.status === 'hod') [['Approve change', true], ['Reject change', false]].forEach(([t, ok]) => box.append(btn(t, async () => { check(await db.rpc('decide_change', { p_id: m.id, p_ok: ok })); await reviews(); })));
+    });
+    view.append(box);
+  });
 }
 
 async function classScreen(c, lect) {
@@ -1018,7 +1041,7 @@ function newWork(c, asg) {
   header(asg ? 'New assignment' : 'New test or exam', () => workBranch(c, true, asg));
   view.insertAdjacentHTML('beforeend', `<form>
     <label for="kind">Type</label><select id="kind"><option value="exam">Exam</option><option value="test">Test</option><option value="quiz">Quiz</option><option value="assignment">Assignment</option></select>
-    ${field('title', 'Title')}<label for="notes">Instructions</label><textarea id="notes" rows="3"></textarea>${field('mins', 'Time allowed in minutes (not for assignments)', 'number').replace('required', '')}<label for="opens">Opens, Lusaka time (optional)</label><input id="opens" type="datetime-local"><label for="closes">Closes or deadline, Lusaka time</label><input id="closes" type="datetime-local"><label for="files">File upload (assignments only)</label><select id="files"><option value="">Not allowed</option><option value="1">Students may attach files</option></select><label for="shuf">Order of questions and choices</label><select id="shuf"><option value="">Keep my order</option><option value="1">Shuffle for each student</option></select>
+    ${field('title', 'Title')}<label for="notes">Instructions</label><textarea id="notes" rows="3"></textarea>${field('mins', 'Time allowed in minutes (not for assignments)', 'number').replace('required', '')}<label for="opens">Opens, Lusaka time (optional)</label><input id="opens" type="datetime-local"><label for="closes">Closes or deadline, Lusaka time</label><input id="closes" type="datetime-local"><label for="files">File upload (assignments only)</label><select id="files"><option value="">Not allowed</option><option value="1">Students may attach files</option></select><label for="final">Final exam? (exams only; management releases it)</label><select id="final"><option value="">No</option><option value="1">Yes, final exam</option></select><label for="shuf">Order of questions and choices</label><select id="shuf"><option value="">Keep my order</option><option value="1">Shuffle for each student</option></select>
     <button>Create</button></form>`);
   const kind = document.getElementById('kind');
   [...kind.options].forEach(o => { if ((o.value === 'assignment') !== asg) o.remove(); });
@@ -1027,7 +1050,7 @@ function newWork(c, asg) {
   onSubmit(async () => {
     if (val('kind') === 'assignment' && !val('closes')) throw new Error('Set the deadline in the Closes box.');
     if (val('kind') !== 'assignment' && !val('mins')) throw new Error('Enter the time allowed.');
-    check(await db.from('assessments').insert({ class_id: c.id, kind: val('kind'), title: val('title'), duration_minutes: val('kind') === 'assignment' ? null : +val('mins'), instructions: val('notes') || null, shuffle: !!val('shuf'), allow_files: val('kind') === 'assignment' && !!val('files'), opens_at: lusaka(val('opens')), closes_at: lusaka(val('closes')) }));
+    check(await db.from('assessments').insert({ class_id: c.id, kind: val('kind'), title: val('title'), duration_minutes: val('kind') === 'assignment' ? null : +val('mins'), instructions: val('notes') || null, shuffle: !!val('shuf'), is_final: val('kind') === 'exam' && !!val('final'), allow_files: val('kind') === 'assignment' && !!val('files'), opens_at: lusaka(val('opens')), closes_at: lusaka(val('closes')) }));
     await workBranch(c, true, asg);
   });
 }
@@ -1220,7 +1243,9 @@ async function marking(c, a) {
   check(await db.rpc('close_expired', { p_assessment: a.id }));
   const tries = check(await db.from('attempts').select('*, answers(*, questions(prompt, marks, position, correct_answer))').eq('assessment_id', a.id));
   const class_ = check(await db.from('enrolments').select('student_id, profiles(full_name, student_id)').eq('class_id', c.id));
+  a = check(await db.from('assessments').select('*').eq('id', a.id).single());
   view.innerHTML = `<h2>${h(a.title)}</h2>`;
+  if (a.is_final) view.insertAdjacentHTML('beforeend', `<p><b>Final exam: ${{ lecturer: 'with you for marking', hod: 'with the HOD', admin: 'with management', released: 'released' }[a.stage]}</b></p>${a.return_note ? `<p class="bad">Returned: ${h(a.return_note)}</p>` : ''}`);
   view.append(btn('Refresh', () => marking(c, a)));
   if (!class_.length) view.insertAdjacentHTML('beforeend', '<p>No students have joined this class.</p>');
   class_.forEach(e => {
@@ -1231,15 +1256,17 @@ async function marking(c, a) {
     f.innerHTML = `<h3>${h(e.profiles.full_name)} (${h(e.profiles.student_id)})</h3><p class="${a.kind === 'exam' && t?.submitted_at && (t.warnings > 0 || !['student', 'time'].includes(t.end_reason)) ? 'bad' : ''}">${h(status)}</p>` +
       ans.map((n, i) => `<p><strong>${h(n.questions.prompt)}</strong><br>${h(n.response || 'No answer')}${n.questions.correct_answer ? `<br><small>Correct: ${h(n.questions.correct_answer)}</small>` : ''}</p>
       <input type="number" step="any" min="0" max="${n.questions.marks}" value="${n.marks_awarded ?? ''}" placeholder="Marks out of ${n.questions.marks}" data-m="${i}">
-      <input value="${h(n.feedback)}" placeholder="Feedback" data-f="${i}">`).join('') + (ans.length ? '<button>Save marks</button>' : '');
+      <input value="${h(n.feedback)}" placeholder="Feedback" data-f="${i}">`).join('') + (ans.length ? (a.results_released ? '<input placeholder="Reason for the change" aria-label="Reason for the change" data-why>' : '') + '<button>Save marks</button>' : '');
     f.onsubmit = async ev => {
       ev.preventDefault(); say('');
       try {
+        let waiting = false;
         for (const [i, n] of ans.entries()) {
           const m = f.querySelector(`[data-m="${i}"]`).value;
-          check(await db.from('answers').update({ marks_awarded: m === '' ? null : +m, feedback: f.querySelector(`[data-f="${i}"]`).value || null }).eq('attempt_id', t.id).eq('question_id', n.question_id));
+          const done = check(await db.rpc('set_mark', { p_attempt: t.id, p_question: n.question_id, p_mark: m === '' ? null : +m, p_feedback: f.querySelector(`[data-f="${i}"]`).value || null, p_reason: f.querySelector('[data-why]')?.value || null }));
+          if (done === 'waiting') waiting = true;
         }
-        await marking(c, a); say('Marks saved.');
+        await marking(c, a); say(waiting ? 'Change sent to the HOD and management for approval.' : 'Marks saved.');
       } catch (err) { say(err.message); }
     };
     view.append(f);
@@ -1249,6 +1276,15 @@ async function marking(c, a) {
       check(await db.from('attempts').delete().eq('id', t.id)); await marking(c, a);
     }));
   });
+  if (a.is_final) {
+    if (a.stage === 'lecturer') view.append(btn('Send to HOD', async () => {
+      if (!await ask('Send these marks for approval? You cannot change them unless they are returned.', 'Send')) return;
+      const to = check(await db.rpc('send_final', { p_assessment: a.id }));
+      await marking(c, a); say(to === 'admin' ? 'Sent to management.' : 'Sent to the HOD.');
+    }, false));
+    view.append(btn('Back', () => workBranch(c, true, false)));
+    return;
+  }
   view.append(btn(a.results_released ? 'Results released' : 'Release results', async () => {
     if (!await ask('Show scores to students? Save your marks first.', 'Release')) return;
     check(await db.from('assessments').update({ results_released: true }).eq('id', a.id));
@@ -1360,7 +1396,7 @@ function aiForm(c, a) {
 let busyWork = null, backAt = 0, trail = [];
 ['home', 'landing', 'authScreen', 'classes', 'classScreen', 'workBranch', 'newWork', 'editor', 'aiForm', 'pick', 'marking', 'intro', 'register', 'students', 'myAttendance',
   'classList', 'manageClass', 'archivedClasses', 'gradebook', 'records', 'entry', 'settings', 'comment', 'myGrades', 'plan', 'planner', 'workList', 'bank', 'bankForm',
-  'myDepartment', 'reports', 'results', 'resultGroup', 'resultDetail', 'classResults', 'classGroup', 'scores', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
+  'myDepartment', 'reviews', 'reports', 'results', 'resultGroup', 'resultDetail', 'classResults', 'classGroup', 'scores', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
   const fn = window[name];
   if (typeof fn !== 'function') return;
   window[name] = (...args) => {

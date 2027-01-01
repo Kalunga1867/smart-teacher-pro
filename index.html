@@ -390,6 +390,7 @@ async function onlineHome() {
   document.body.className = '';
   me = check(await db.from('profiles').select('*, institutions(name)').eq('id', session.user.id).maybeSingle());
   if (!me) return finishScreen(session.user);
+  if (me.role === 'admin') { chrome(false); view.innerHTML = '<h2>Admin account</h2><p>Use the institution admin page.</p><p><a href="admin.html">Open admin page</a></p>'; view.append(btn('Sign out', logout)); return; }
   const lect = me.role === 'lecturer';
   document.getElementById('who').textContent = [me.institutions?.name, `${lect ? 'Lecturer' : 'Student'}: ${me.full_name}`].filter(Boolean).join(' · ');
   const [cl, work, unmarked] = (await Promise.all([
@@ -545,7 +546,7 @@ function help(back = more) {
     part('Offline use', 'Your phone keeps a copy of your class list and results until you log out. Lecturers’ phones also keep student names and IDs.') +
     part('What the app keeps', 'Your account details, class membership, attendance, answers, files and marks.') +
     part('Who can see it', 'You, and the lecturers of the classes you join. The person who runs the app can also reach the database.') +
-    part('AI', 'Only lecturers use AI, to draft questions. Student answers are not sent to it.') +
+    part('AI', 'This app has an AI component.') +
     part('Problems', 'Contact your lecturer.') + '</ul>';
   view.append(btn('Back', back));
 }
@@ -572,6 +573,9 @@ function more() {
   }
   item('items', 'cap', 'Results and reports', lect ? 'Class performance, PDF and CSV exports' : 'Your released results', lect ? reports : results);
   item('items', 'bell', 'Notifications', lect ? 'Enrolments, submissions and exam alerts' : 'New work, deadlines and results', alerts);
+  if (lect) db.rpc('my_department').then(({ data }) => {
+    if (data) item('items', 'people', 'My department', `${h(data.name)}: you are HOD or coordinator`, myDepartment);
+  });
   item('items', 'person', 'My profile', 'Details, password and account', profileScreen);
   if (lect) item('items', 'work', 'Download backup', 'All marks and attendance as spreadsheet files', backup);
   item('items', 'people', 'Help and privacy', 'How to use the app and what it keeps', help);
@@ -961,6 +965,15 @@ async function openNote(n) {
   return workBranch(a.classes, true, a.kind === 'assignment');
 }
 
+async function myDepartment() {
+  const d = check(await db.rpc('my_department'));
+  if (!d) return say('You are not an HOD or coordinator.');
+  header(d.name, home);
+  view.insertAdjacentHTML('beforeend', `<h3>Lecturers</h3><ul></ul><h3>Unused lecturer codes</h3><p>${d.codes.map(h).join('<br>') || 'None'}</p>`);
+  view.querySelector('ul').append(...d.lecturers.map(l => row(l.name, `${l.email || ''}. ${l.classes} classes`)));
+  view.append(btn('Create one lecturer code', async () => { check(await db.rpc('make_codes', { p_dept: d.id, p_count: 1 })); await myDepartment(); }, false));
+}
+
 async function classScreen(c, lect) {
   header(c.name, lect ? classes : home);
   flip(view);
@@ -1347,7 +1360,7 @@ function aiForm(c, a) {
 let busyWork = null, backAt = 0, trail = [];
 ['home', 'landing', 'authScreen', 'classes', 'classScreen', 'workBranch', 'newWork', 'editor', 'aiForm', 'pick', 'marking', 'intro', 'register', 'students', 'myAttendance',
   'classList', 'manageClass', 'archivedClasses', 'gradebook', 'records', 'entry', 'settings', 'comment', 'myGrades', 'plan', 'planner', 'workList', 'bank', 'bankForm',
-  'reports', 'results', 'resultGroup', 'resultDetail', 'classResults', 'classGroup', 'scores', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
+  'myDepartment', 'reports', 'results', 'resultGroup', 'resultDetail', 'classResults', 'classGroup', 'scores', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
   const fn = window[name];
   if (typeof fn !== 'function') return;
   window[name] = (...args) => {

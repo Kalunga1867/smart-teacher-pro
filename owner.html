@@ -48,7 +48,8 @@ async function home() {
       <details><summary>Lecturer codes (${i.codes.filter(c => !c.used).length} unused)</summary>${i.codes.map(c => `<div><code>${h(c.code)}</code> ${c.used ? 'used' : ''}</div>`).join('')}</details>
       <input id="c${n}" type="number" min="1" max="50" placeholder="How many new codes" aria-label="How many new codes">`);
     const save = suspended => run('owner_save', { p_id: i.id, p_name: value('n' + n), p_ends: value('d' + n) || null, p_suspended: suspended }).then(home);
-    box.append(btn('Create codes', async () => { await run('owner_codes', { p_id: i.id, p_count: Number(value('c' + n)) || 1 }); await home(); }),
+    box.append(btn('Create admin code', async () => { const code = await run('owner_admin_code', { p_id: i.id }); msg.textContent = `Admin code for ${i.name}: ${code} (shown once below)`; box.insertAdjacentHTML('beforeend', `<p>Admin code: <code>${h(code)}</code></p>`); }),
+      btn('Create codes', async () => { await run('owner_codes', { p_id: i.id, p_count: Number(value('c' + n)) || 1 }); await home(); }),
       btn('Save name and date', () => save(i.suspended)),
       btn(i.suspended ? 'Restore access' : 'Suspend now', async () => { if (confirm(i.suspended ? 'Restore access?' : 'Block everyone at this institution now?')) await save(!i.suspended); }));
     if (i.state === 'blocked') box.append(btn('Delete permanently', async () => {

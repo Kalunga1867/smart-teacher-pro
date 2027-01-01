@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>Institution admin</title>
+<style>
+body{margin:0 auto;max-width:480px;padding:16px;background:#f8f2e7;color:#1f2422;font:14px/1.5 system-ui,sans-serif}
+input,select,textarea,button{box-sizing:border-box;width:100%;padding:12px;margin-top:8px;border-radius:12px;border:1px solid #e6dccb;background:#fff;color:inherit;font:16px system-ui}
+button{background:#135e52;color:#fff;font-weight:700}section{background:#fff;border-radius:18px;padding:14px;margin-top:14px;box-shadow:0 6px 18px #0001}
+#msg{font-weight:700;color:#c8371f;position:sticky;top:0;background:#f8f2e7}img{max-width:96px;display:block}code{font-size:16px}
+</style></head><body>
+<h1>Institution admin</h1><p id="msg" role="status"></p><div id="view"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db = supabase.createClient('https://whkbnucfesiqydobbrrm.supabase.co', 'sb_publishable_WBydI_HpWnUmAya0xLhPzQ_oHwuFhvK', { auth: { storageKey: 'stp-admin' } });
+const view = document.getElementById('view'), msg = document.getElementById('msg');
+const h = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const val = id => document.getElementById(id).value.trim();
+const el = (tag, html) => { const e = document.createElement(tag); e.innerHTML = html; return e; };
+function btn(text, fn) {
+  const b = el('button', h(text)); b.type = 'button';
+  b.onclick = async () => { b.disabled = true; msg.textContent = ''; try { await fn(); } catch (e) { msg.textContent = e.message; } b.disabled = false; };
+  return b;
+}
+const run = async (name, args) => { const { data, error } = await db.rpc(name, args); if (error) throw error; return data; };
+const options = (list, chosen, none) => `<option value="">${none}</option>` + list.map(x => `<option value="${x.id}" ${x.id === chosen ? 'selected' : ''}>${h(x.name)}</option>`).join('');
+
+function login() {
+  view.innerHTML = `<input id="email" type="email" placeholder="Email" aria-label="Email"><input id="pass" type="password" placeholder="Password (10 characters or more)" aria-label="Password">
+    <section><b>First time only</b><input id="name" placeholder="Your full name" aria-label="Your full name"><input id="code" placeholder="Admin code from the app owner" aria-label="Admin code"></section>`;
+  const creds = () => ({ email: val('email'), password: document.getElementById('pass').value });
+  const profile = () => run('complete_profile', { p: { role: 'admin', full_name: val('name'), invite: val('code') } });
+  view.querySelector('input#pass').after(btn('Log in', async () => { const { error } = await db.auth.signInWithPassword(creds()); if (error) throw error; await home(); }));
+  view.querySelector('section').append(btn('Create admin account', async () => {
+    if (!val('name') || !val('code')) throw new Error('Enter your name and the admin code.');
+    if (creds().password.length < 10) throw new Error('Use at least 10 characters.');
+    const { error } = await db.auth.signUp(creds());
+    if (error) { const r = await db.auth.signInWithPassword(creds()); if (r.error) throw error; }
+    await profile(); await home();
+  }));
+}
+async function logout() { await db.auth.signOut(); login(); }
+
+// Logo is shrunk on the phone so it takes very little space
+const shrink = file => new Promise((done, fail) => {
+  const img = new Image();
+  img.onload = () => { const k = Math.min(1, 256 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); done(c.toDataURL('image/png')); };
+  img.onerror = () => fail(new Error('That picture could not be read.'));
+  img.src = URL.createObjectURL(file);
+});
+
+async function home() {
+  const { data: { session } } = await db.auth.getSession();
+  if (!session) return login();
+  let o;
+  try { o = await run('admin_overview'); }
+  catch (e) { view.innerHTML = ''; view.append(btn('Log out', logout)); throw e; }
+  const i = o.institution;
+  view.innerHTML = '';
+  const details = el('section', `<b>Institution details</b><input id="iname" value="${h(i.name)}" aria-label="Institution name">
+    ${i.logo?.startsWith('data:image/') ? `<img src="${h(i.logo)}" alt="Logo">` : ''}<label>Logo (with permission)<input id="logo" type="file" accept="image/*"></label>
+    <label>Standard exam instructions<textarea id="instr" rows="7">${h(i.instructions)}</textarea></label>
+    <label>Digits in a Student ID<input id="digits" type="number" min="1" max="20" value="${i.id_digits ?? ''}"></label>
+    <label>Do IDs contain letters?<select id="letters"><option value="false">No</option><option value="true" ${i.id_letters ? 'selected' : ''}>Yes</option></select></label>`);
+  details.append(btn('Save details', async () => {
+    const file = document.getElementById('logo').files[0];
+    await run('admin_save', { p: { name: val('iname'), instructions: val('instr'), id_digits: val('digits'), id_letters: val('letters'), logo: file ? await shrink(file) : null } });
+    await home(); msg.textContent = 'Saved.';
+  }));
+  const add = el('section', '<b>New department</b><input id="dname" placeholder="e.g. Public Health" aria-label="Department name">');
+  add.append(btn('Add department', async () => { await run('admin_department', { p_id: null, p_name: val('dname'), p_hod: null }); await home(); }));
+  view.append(details, add);
+  o.departments.forEach((d, n) => {
+    const unused = o.codes.filter(c => c.department_id === d.id);
+    const box = el('section', `<input id="d${n}" value="${h(d.name)}" aria-label="Department name">
+      <label>HOD or course coordinator<select id="h${n}">${options(o.lecturers, d.hod_id, 'Not appointed')}</select></label>
+      <details><summary>Unused lecturer codes (${unused.length})</summary>${unused.map(c => `<div><code>${h(c.code)}</code></div>`).join('')}</details>
+      <input id="c${n}" type="number" min="1" max="30" placeholder="How many new codes" aria-label="How many new codes">`);
+    box.append(btn('Save department', async () => { await run('admin_department', { p_id: d.id, p_name: val('d' + n), p_hod: val('h' + n) || null }); await home(); msg.textContent = 'Saved.'; }),
+      btn('Create lecturer codes', async () => { await run('make_codes', { p_dept: d.id, p_count: Number(val('c' + n)) || 1 }); await home(); }));
+    view.append(box);
+  });
+  const staff = el('section', `<b>Lecturers (${o.lecturers.length})</b>`);
+  o.lecturers.forEach(l => {
+    const row = el('label', `${h(l.name)}<select>${options(o.departments, l.department_id, 'No department')}</select>`);
+    row.querySelector('select').onchange = async e => { try { await run('admin_assign', { p_lecturer: l.id, p_dept: e.target.value || null }); await home(); msg.textContent = 'Saved.'; } catch (x) { msg.textContent = x.message; } };
+    staff.append(row);
+  });
+  view.append(staff, btn('Log out', logout));
+}
+home().catch(e => { msg.textContent = e.message; });
+</script></body></html>

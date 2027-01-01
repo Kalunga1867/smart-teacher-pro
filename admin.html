@@ -6,6 +6,7 @@ body{margin:0 auto;max-width:480px;padding:16px;background:#f8f2e7;color:#1f2422
 input,select,textarea,button{box-sizing:border-box;width:100%;padding:12px;margin-top:8px;border-radius:12px;border:1px solid #e6dccb;background:#fff;color:inherit;font:16px system-ui}
 button{background:#135e52;color:#fff;font-weight:700}section{background:#fff;border-radius:18px;padding:14px;margin-top:14px;box-shadow:0 6px 18px #0001}
 #msg{font-weight:700;color:#c8371f;position:sticky;top:0;background:#f8f2e7}img{max-width:96px;display:block}code{font-size:16px}
+@media print{button,h1,#msg{display:none!important}}
 </style></head><body>
 <h1>Institution admin</h1><p id="msg" role="status"></p><div id="view"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -47,8 +48,35 @@ const shrink = file => new Promise((done, fail) => {
   img.src = URL.createObjectURL(file);
 });
 
+function combined(list) {
+  const people = new Map();
+  list.forEach((x, n) => x.rows.forEach(r => {
+    if (!people.has(r.student_id)) people.set(r.student_id, [r.student_id, r.name, ...list.map(() => '')]);
+    people.get(r.student_id)[n + 2] = r.score === null ? '' : `${r.score}/${x.out_of}`;
+  }));
+  return [['Student ID', 'Name', ...list.map(x => `${x.title} (${x.class})`)], ...[...people.values()].sort((a, b) => String(a[0]).localeCompare(String(b[0])))];
+}
+function save(name, rows) {
+  const cell = v => { let t = String(v ?? ''); if (/^[=+\-@]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+  a.download = name; document.body.append(a); a.click(); a.remove();
+}
+function printCombined(list, title) {
+  const [head, ...rows] = combined(list);
+  view.innerHTML = `<h2>${h(title)}: final results</h2><table border="1" cellpadding="4" style="border-collapse:collapse;width:100%;background:#fff"><tr>${head.map(x => `<th>${h(x)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(x => `<td>${h(x)}</td>`).join('')}</tr>`).join('')}</table>`;
+  view.append(btn('Back', home));
+  print();
+}
+
 async function finals() {
-  for (const x of await run('review_list')) {
+  const list = await run('review_list');
+  if (list.length) {
+    const box = el('section', '<b>Combined report, all final exams</b>');
+    box.append(btn('Download for Excel', () => save('combined-final-results.csv', combined(list))), btn('Print or save as PDF', () => printCombined(list, document.getElementById('iname').value)));
+    view.append(box);
+  }
+  for (const x of list) {
     const box = el('section', `<b>Final exam: ${h(x.title)}</b><br>${h(x.department)}, ${h(x.class)}, ${h(x.lecturer)}. ${x.stage === 'released' ? 'Released to students' : 'Waiting for release'}` +
       x.rows.map(r => `<div>${h(r.student_id)} ${h(r.name)}: ${r.score ?? '-'} / ${x.out_of}</div>`).join(''));
     if (x.stage === 'admin') {

@@ -738,12 +738,19 @@ async function records(c) {
 async function entry(c, item) {
   const list = await roster(c);
   const marks = check(await db.from('grade_marks').select('*').eq('item_id', item.id));
-  view.innerHTML = `<h2>${h(item.title)}</h2><form>${list.map((e, i) => `<label for="m${i}">${h(e.profiles.full_name)} (out of ${item.max_mark})</label><input id="m${i}" type="number" step="any" min="0" max="${item.max_mark}" value="${marks.find(m => m.student_id === e.student_id)?.mark ?? ''}">`).join('')}<button>Save marks</button></form>`;
+  const past = check(await db.from('grade_history').select('*').eq('item_id', item.id).order('changed_at'));
+  const released = (await loadClass(c.id)).grades_released;
+  const name = id => list.find(e => e.student_id === id)?.profiles.full_name || 'Former student';
+  view.innerHTML = `<h2>${h(item.title)}</h2><form>${list.map((e, i) => `<label for="m${i}">${h(e.profiles.full_name)} (out of ${item.max_mark})</label><input id="m${i}" type="number" step="any" min="0" max="${item.max_mark}" value="${marks.find(m => m.student_id === e.student_id)?.mark ?? ''}">`).join('')}
+    ${released ? field('why', 'Reason for changes (grades are published)').replace('required', '') : ''}<button>Save marks</button></form>` +
+    (past.length ? '<h3>Changes</h3>' + past.map(x => `<p>${h(name(x.student_id))}: ${x.old_mark ?? 'none'} to ${x.new_mark}. ${h(x.reason)} (${when(x.changed_at)})</p>`).join('') : '');
   view.append(btn('Back', () => records(c)));
   onSubmit(async () => {
-    const rows = list.map((e, i) => ({ item_id: item.id, student_id: e.student_id, mark: val('m' + i) })).filter(r => r.mark !== '');
-    if (rows.length) check(await db.from('grade_marks').upsert(rows));
-    await records(c); say('Marks saved.');
+    for (const [i, e] of list.entries()) {
+      const mark = val('m' + i);
+      if (mark !== '') check(await db.rpc('set_grade', { p_item: item.id, p_student: e.student_id, p_mark: +mark, p_reason: released ? val('why') : null }));
+    }
+    await entry(c, item); say('Marks saved.');
   });
 }
 
@@ -972,13 +979,14 @@ async function myDepartment() {
   header(d.name, home);
   view.insertAdjacentHTML('beforeend', `<h3>Lecturers</h3><ul></ul><h3>Unused lecturer codes</h3><p>${d.codes.map(h).join('<br>') || 'None'}</p>`);
   view.querySelector('ul').append(...d.lecturers.map(l => row(l.name, `${l.email || ''}. ${l.classes} classes`)));
-  view.append(btn('Final exam results', reviews, false), btn('Create one lecturer code', async () => { check(await db.rpc('make_codes', { p_dept: d.id, p_count: 1 })); await myDepartment(); }, false));
+  view.append(btn('Final exam results', reviews, false), btn('Which exams are Final?', finalChoice), btn('Create one lecturer code', async () => { check(await db.rpc('make_codes', { p_dept: d.id, p_count: 1 })); await myDepartment(); }, false));
 }
 
 async function reviews() {
   const list = check(await db.rpc('review_list')).filter(x => x.level === 'hod');
   header('Final exam results', myDepartment);
   if (!list.length) view.insertAdjacentHTML('beforeend', '<p>Nothing has been sent to you yet.</p>');
+  else view.append(btn('Combined report for Excel', () => download('combined-final-results.csv', combined(list))), btn('Print combined report or save as PDF', () => printCombined(list)));
   list.forEach(x => {
     const box = document.createElement('div');
     box.className = 'card';
@@ -995,6 +1003,32 @@ async function reviews() {
     });
     view.append(box);
   });
+}
+
+// One row per student, one column per final exam
+function combined(list) {
+  const people = new Map();
+  list.forEach((x, n) => x.rows.forEach(r => {
+    if (!people.has(r.student_id)) people.set(r.student_id, [r.student_id, r.name, ...list.map(() => '')]);
+    people.get(r.student_id)[n + 2] = r.score === null ? '' : `${r.score}/${x.out_of}`;
+  }));
+  return [['Student ID', 'Name', ...list.map(x => `${x.title} (${x.class})`)], ...[...people.values()].sort((a, b) => String(a[0]).localeCompare(String(b[0])))];
+}
+function printCombined(list) {
+  const old = view.innerHTML, [head, ...rows] = combined(list);
+  view.innerHTML = `<h2>Combined final results</h2><table border="1" cellpadding="4" style="border-collapse:collapse;width:100%"><tr>${head.map(x => `<th>${h(x)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(x => `<td>${h(x)}</td>`).join('')}</tr>`).join('')}</table>`;
+  view.append(btn('Back', reviews));
+  print();
+}
+
+async function finalChoice() {
+  const list = check(await db.rpc('hod_exams'));
+  header('Which exams are Final?', myDepartment);
+  view.insertAdjacentHTML('beforeend', '<p>Only exams that no student has submitted can be changed.</p><ul></ul>');
+  const ul = view.querySelector('ul');
+  if (!list.length) ul.textContent = 'No exams can be changed.';
+  list.forEach(x => ul.append(row(x.title, `${x.class}, ${x.lecturer}. ${x.is_final ? 'Final exam' : 'Ordinary exam'}`,
+    btn(x.is_final ? 'Make ordinary' : 'Make Final', async () => { check(await db.rpc('hod_set_final', { p_assessment: x.id, p_final: !x.is_final })); await finalChoice(); }))));
 }
 
 async function classScreen(c, lect) {
@@ -1396,7 +1430,7 @@ function aiForm(c, a) {
 let busyWork = null, backAt = 0, trail = [];
 ['home', 'landing', 'authScreen', 'classes', 'classScreen', 'workBranch', 'newWork', 'editor', 'aiForm', 'pick', 'marking', 'intro', 'register', 'students', 'myAttendance',
   'classList', 'manageClass', 'archivedClasses', 'gradebook', 'records', 'entry', 'settings', 'comment', 'myGrades', 'plan', 'planner', 'workList', 'bank', 'bankForm',
-  'myDepartment', 'reviews', 'reports', 'results', 'resultGroup', 'resultDetail', 'classResults', 'classGroup', 'scores', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
+  'myDepartment', 'reviews', 'finalChoice', 'reports', 'results', 'resultGroup', 'resultDetail', 'classResults', 'classGroup', 'scores', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
   const fn = window[name];
   if (typeof fn !== 'function') return;
   window[name] = (...args) => {

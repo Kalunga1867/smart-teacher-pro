@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<meta name="theme-color" content="#135e52">
+<meta name="theme-color" content="#0f6b55">
 <link rel="preconnect" href="https://whkbnucfesiqydobbrrm.supabase.co" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&family=Sora:wght@700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
@@ -101,6 +101,14 @@ button.busy::after{content:'';display:inline-block;width:14px;height:14px;margin
 .menu button:last-child{border-bottom:0}.menu svg{color:var(--chalk);flex:none}.menu small{display:block;font-weight:400;color:var(--soft)}
 .menu i{margin-left:auto;font-style:normal;color:var(--soft)}
 @media print{:root{--bg:#fff;--card:#fff;--ink:#000;--soft:#333;--line:#999}header,nav,button,form,#msg{display:none!important}main{max-width:none}li{break-inside:avoid}}
+:root{--bg:#f9fafb;--card:#fff;--ink:#111827;--soft:#6b7280;--line:#e5e7eb;--board:#0f6b55;--chalk:#0f6b55}
+li,.tiles button,.menu,.stats div,.who,.card,#view>form,.logo{box-shadow:none}
+li,.card,#view>form,.stats div,.menu,.who{border:1px solid var(--line);border-radius:12px}
+button,input,select,textarea,.tiles button{border-radius:10px}nav{left:0;right:0;bottom:0;border-radius:0;border-width:1px 0 0;max-width:none}
+header{background:var(--card)}.hero{border-radius:14px;color:#fff}#timer{color:#fff}.badge,#splash{background:var(--board)}
+.stats b{font-size:28px;color:var(--ink)}
+.rings{display:grid;grid-template-columns:1fr 1fr;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0;color:var(--soft)}
+.ring{width:84px;height:84px;border-radius:50%;margin:0 auto 6px;display:grid;place-items:center}.ring b{width:62px;height:62px;border-radius:50%;background:var(--card);display:grid;place-items:center;color:var(--ink);font-size:16px}
 </style>
 </head>
 <body>
@@ -415,6 +423,7 @@ async function onlineHome() {
   if (!work.length) ul.textContent = 'Nothing yet.';
   work.filter(a => !(lect && a.results_released)).slice(0, 3).forEach(a => ul.append(row(a.title, `${a.classes.name}, ${a.kind}`, btn('Open', () => lect ? classScreen(a.classes, lect) : intro(a)))));
   bar();
+  if (lect) rings().catch(() => {});
   if (lect) db.rpc('my_department').then(({ data }) => {
     const grid = view.querySelector('.tiles');
     if (!data?.length || !grid) return;
@@ -1043,6 +1052,22 @@ async function finalChoice() {
   if (!list.length) ul.textContent = 'No exams can be changed.';
   list.forEach(x => ul.append(row(x.title, `${x.class}, ${x.lecturer}. ${x.is_final ? 'Final exam' : 'Ordinary exam'}`,
     btn(x.is_final ? 'Make ordinary' : 'Make Final', async () => { check(await db.rpc('hod_set_final', { p_assessment: x.id, p_final: !x.is_final })); await finalChoice(); }))));
+}
+
+// Attendance and pass rate from this lecturer's own records
+async function rings() {
+  const spot = view.querySelector('.stats');
+  const classes = check(await db.from('classes').select('*').eq('archived', false));
+  const days = check(await db.from('attendance').select('status'));
+  const marks = [];
+  for (const c of classes) check(await db.rpc('gradebook', { p_class: c.id })).forEach(st => { const t = grade(c, st).total; if (t !== null) marks.push(t >= c.pass_mark); });
+  const counted = days.filter(d => d.status !== 'excused');
+  const one = (label, part, all) => `<div><div class="ring" style="background:conic-gradient(var(--board) ${all ? part * 360 / all : 0}deg, var(--line) 0)"><b>${all ? Math.round(part * 100 / all) + '%' : '-'}</b></div>${label}</div>`;
+  if (!spot?.isConnected) return;
+  const box = document.createElement('div');
+  box.className = 'rings';
+  box.innerHTML = one('Attendance', counted.filter(d => d.status !== 'absent').length, counted.length) + one('Pass rate', marks.filter(Boolean).length, marks.length);
+  spot.after(box);
 }
 
 async function classScreen(c, lect) {

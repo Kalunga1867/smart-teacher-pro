@@ -14,6 +14,11 @@ nav{position:fixed;left:8px;right:8px;bottom:8px;max-width:504px;margin:auto;dis
 nav button{background:none;color:#66716c;font-size:11px;padding:10px 0;margin:0}nav button.on{color:#135e52;border-bottom:3px solid #e8821e;border-radius:0}
 #msg{font-weight:700;color:#c8371f;position:sticky;top:0;background:#f8f2e7;margin:0}[hidden]{display:none!important}code{font-size:16px}
 @media print{header,nav,button,#msg{display:none!important}}
+body{background:#f9fafb;color:#111827}header{background:#fff;color:#111827;border-bottom:1px solid #e5e7eb}header img,header i{border:1px solid #e5e7eb;color:#0f6b55}
+section{box-shadow:none;border:1px solid #e5e7eb;border-radius:12px}input,select,textarea,button{border-radius:10px;border-color:#e5e7eb}button{background:#0f6b55}button.plain{color:#0f6b55}
+nav{left:0;right:0;bottom:0;border-radius:0;box-shadow:none;border-top:1px solid #e5e7eb}.grid b{font-size:28px}#msg{background:#f9fafb}
+.flags{display:flex;gap:3px;margin-top:4px}.flags u{width:12px;height:4px;border-radius:2px;background:#c8371f}.flags u:nth-child(2){background:#1f2422}.flags u:nth-child(3){background:#e8821e}
+.bars{display:flex;gap:8px;align-items:flex-end;margin-top:10px;text-align:center;font-size:10px;color:#6b7280}.bars div{flex:1}.bars i{display:block;background:#0f6b55;border-radius:4px 4px 0 0;margin:2px 0 4px}.bars .low i{background:#e3b04b}
 </style></head><body>
 <header id="top"><i>ADMIN</i><div><b>Institution admin</b><small>Smart Teacher Pro</small></div></header>
 <p id="msg" role="status"></p><div id="view"></div><nav hidden></nav>
@@ -96,7 +101,7 @@ async function home() {
 
 function render() {
   const i = o.institution, nav = document.querySelector('nav');
-  document.getElementById('top').innerHTML = `${i.logo?.startsWith('data:image/') ? `<img src="${h(i.logo)}" alt="">` : '<i>LOGO</i>'}<div><b>${h(i.name)}</b><small>Management admin</small></div>`;
+  document.getElementById('top').innerHTML = `${i.logo?.startsWith('data:image/') ? `<img src="${h(i.logo)}" alt="">` : '<i>LOGO</i>'}<div><b>${h(i.name)}</b><small>Management admin</small><div class="flags"><u></u><u></u><u></u></div></div>`;
   nav.hidden = false; nav.innerHTML = '';
   for (const t of ['Home', 'Departments', 'Staff', 'Results', 'Settings']) { const b = btn(t, () => go(t)); b.className = t === tab ? 'on' : ''; nav.append(b); }
   view.innerHTML = '';
@@ -108,6 +113,13 @@ function overview() {
   view.append(el('div', [['Departments', o.departments.length], ['Lecturers', o.lecturers.length], ['Students', o.students], ['To release', finals.filter(x => x.stage === 'admin').length]]
     .map(([n, v]) => `<section>${n}<b>${v}</b></section>`).join('')));
   view.lastChild.className = 'grid';
+  const marks = finals.flatMap(x => x.rows.filter(r => r.score !== null && x.out_of).map(r => r.score * 100 / x.out_of));
+  if (marks.length) {
+    const bins = [['0-39', 0, true], ['40-49', 40, true], ['50-59', 50], ['60-69', 60], ['70-79', 70], ['80+', 80]]
+      .map(([label, from, low], n, all) => ({ label, low, count: marks.filter(m => m >= from && m < (all[n + 1]?.[1] ?? 101)).length }));
+    const top = Math.max(...bins.map(b => b.count));
+    add(`<b>Score distribution</b><br>Final exams sent to management<div class="bars">${bins.map(b => `<div class="${b.low ? 'low' : ''}">${b.count}<i style="height:${Math.round(b.count * 90 / top)}px"></i>${b.label}</div>`).join('')}</div>`);
+  }
   title('Needs your attention');
   waiting.forEach(x => add(`<span class="pill due">Review</span><b>${h(x.title)}</b><br>${h(x.department)}, ${h(x.class)}`, btn('Open results', () => go('Results'))));
   o.departments.filter(d => !d.hod_id).forEach(d => add(`<span class="pill bad">No HOD</span><b>${h(d.name)}</b>`, btn('Open department', () => go('Departments', d.id))));

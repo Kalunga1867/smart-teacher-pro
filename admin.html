@@ -2,13 +2,21 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>Institution admin</title>
 <style>
-body{margin:0 auto;max-width:480px;padding:16px;background:#f8f2e7;color:#1f2422;font:14px/1.5 system-ui,sans-serif}
-input,select,textarea,button{box-sizing:border-box;width:100%;padding:12px;margin-top:8px;border-radius:12px;border:1px solid #e6dccb;background:#fff;color:inherit;font:16px system-ui}
-button{background:#135e52;color:#fff;font-weight:700}section{background:#fff;border-radius:18px;padding:14px;margin-top:14px;box-shadow:0 6px 18px #0001}
-#msg{font-weight:700;color:#c8371f;position:sticky;top:0;background:#f8f2e7}img{max-width:96px;display:block}code{font-size:16px}
-@media print{button,h1,#msg{display:none!important}}
+body{margin:0 auto;max-width:520px;padding:0 12px 96px;background:#f8f2e7;color:#1f2422;font:14px/1.45 system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;margin:0 -12px 12px;padding:16px;background:#135e52;color:#fff}header b{font-size:17px}header small{display:block;opacity:.75}
+header img,header i{width:44px;height:44px;border-radius:12px;background:#fff;color:#135e52;object-fit:contain;display:grid;place-items:center;font:bold 10px sans-serif;flex:none}
+input,select,textarea,button{box-sizing:border-box;width:100%;padding:12px;margin-top:8px;border-radius:12px;border:1px solid #e6dccb;background:#fff;color:#1f2422;font:16px system-ui}
+button{background:#135e52;color:#fff;font-weight:700;font-size:14px;border:0}button.plain{background:#fff;color:#135e52;border:1px solid #e6dccb}button.danger{background:#fff;color:#c8371f;border:1px solid #f0cfc8}
+section{background:#fff;border-radius:16px;padding:14px;margin-top:10px;box-shadow:0 3px 12px #0001}h3{font-size:12px;color:#66716c;margin:18px 0 4px;text-transform:uppercase}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.grid section{margin:0}.grid b{display:block;font-size:24px}
+.pill{float:right;font-size:11px;font-weight:700;padding:4px 10px;border-radius:20px;background:#eee}.due{background:#e8821e;color:#fff}.bad{background:#fbe3df;color:#c8371f}.good{background:#dff0e8;color:#135e52}
+nav{position:fixed;left:8px;right:8px;bottom:8px;max-width:504px;margin:auto;display:flex;background:#fff;border-radius:18px;padding:4px;box-shadow:0 4px 18px #0002}
+nav button{background:none;color:#66716c;font-size:11px;padding:10px 0;margin:0}nav button.on{color:#135e52;border-bottom:3px solid #e8821e;border-radius:0}
+#msg{font-weight:700;color:#c8371f;position:sticky;top:0;background:#f8f2e7;margin:0}[hidden]{display:none!important}code{font-size:16px}
+@media print{header,nav,button,#msg{display:none!important}}
 </style></head><body>
-<h1>Institution admin</h1><p id="msg" role="status"></p><div id="view"></div>
+<header id="top"><i>ADMIN</i><div><b>Institution admin</b><small>Smart Teacher Pro</small></div></header>
+<p id="msg" role="status"></p><div id="view"></div><nav hidden></nav>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 const db = supabase.createClient('https://whkbnucfesiqydobbrrm.supabase.co', 'sb_publishable_WBydI_HpWnUmAya0xLhPzQ_oHwuFhvK', { auth: { storageKey: 'stp-admin' } });
@@ -18,6 +26,7 @@ const val = id => document.getElementById(id).value.trim();
 const el = (tag, html) => { const e = document.createElement(tag); e.innerHTML = html; return e; };
 function btn(text, fn) {
   const b = el('button', h(text)); b.type = 'button';
+  if (/^(Remove|Delete|Take)/.test(text)) b.className = 'danger'; else if (/^(Back|Return|Reject|Log out|Download|Print|Open|Restore|Create lecturer)/.test(text)) b.className = 'plain';
   b.onclick = async () => { b.disabled = true; msg.textContent = ''; try { await fn(); } catch (e) { msg.textContent = e.message; } b.disabled = false; };
   return b;
 }
@@ -38,7 +47,7 @@ function login() {
     await profile(); await home();
   }));
 }
-async function logout() { await db.auth.signOut(); login(); }
+async function logout() { await db.auth.signOut(); document.querySelector('nav').hidden = true; login(); }
 
 // Logo is shrunk on the phone so it takes very little space
 const shrink = file => new Promise((done, fail) => {
@@ -69,85 +78,110 @@ function printCombined(list, title) {
   print();
 }
 
-async function finals() {
-  const list = await run('review_list');
-  if (list.length) {
-    const box = el('section', '<b>Combined report, all final exams</b>');
-    box.append(btn('Download for Excel', () => save('combined-final-results.csv', combined(list))), btn('Print or save as PDF', () => printCombined(list, document.getElementById('iname').value)));
-    view.append(box);
+let tab = 'Home', dept = null, o, finals = [];
+const go = (t, d = null) => { tab = t; dept = d; msg.textContent = ''; render(); scrollTo(0, 0); if (t !== 'Home') history.pushState({}, ''); };
+addEventListener('popstate', () => { if (o && tab !== 'Home') { tab = 'Home'; dept = null; render(); } });
+const add = (html, ...buttons) => { const s = el('section', html); s.append(...buttons); view.append(s); return s; };
+const title = t => view.append(el('h3', h(t)));
+const named = id => o.lecturers.find(l => l.id === id)?.name;
+const inDept = d => o.lecturers.filter(l => l.departments.includes(d.id));
+
+async function home() {
+  const { data: { session } } = await db.auth.getSession();
+  if (!session) return login();
+  try { o = await run('admin_overview'); finals = await run('review_list'); }
+  catch (e) { view.innerHTML = ''; view.append(btn('Log out', logout)); throw e; }
+  render();
+}
+
+function render() {
+  const i = o.institution, nav = document.querySelector('nav');
+  document.getElementById('top').innerHTML = `${i.logo?.startsWith('data:image/') ? `<img src="${h(i.logo)}" alt="">` : '<i>LOGO</i>'}<div><b>${h(i.name)}</b><small>Management admin</small></div>`;
+  nav.hidden = false; nav.innerHTML = '';
+  for (const t of ['Home', 'Departments', 'Staff', 'Results', 'Settings']) { const b = btn(t, () => go(t)); b.className = t === tab ? 'on' : ''; nav.append(b); }
+  view.innerHTML = '';
+  ({ Home: overview, Departments: departments, Staff: staff, Results: results, Settings: settings })[tab]();
+}
+
+function overview() {
+  const waiting = finals.filter(x => x.stage === 'admin' || x.changes.some(c => c.status === 'admin'));
+  view.append(el('div', [['Departments', o.departments.length], ['Lecturers', o.lecturers.length], ['Students', o.students], ['To release', finals.filter(x => x.stage === 'admin').length]]
+    .map(([n, v]) => `<section>${n}<b>${v}</b></section>`).join('')));
+  view.lastChild.className = 'grid';
+  title('Needs your attention');
+  waiting.forEach(x => add(`<span class="pill due">Review</span><b>${h(x.title)}</b><br>${h(x.department)}, ${h(x.class)}`, btn('Open results', () => go('Results'))));
+  o.departments.filter(d => !d.hod_id).forEach(d => add(`<span class="pill bad">No HOD</span><b>${h(d.name)}</b>`, btn('Open department', () => go('Departments', d.id))));
+  const loose = o.lecturers.filter(l => !l.departments.length && !l.removed).length;
+  if (loose) add(`<span class="pill bad">${loose}</span><b>Lecturers not assigned</b>`, btn('Open departments', () => go('Departments')));
+  if (!waiting.length && !loose && o.departments.every(d => d.hod_id)) add('Nothing is waiting for you.');
+}
+
+function departments() {
+  const d = o.departments.find(x => x.id === dept);
+  if (!d) {
+    o.departments.forEach(x => add(`<span class="pill ${x.hod_id ? 'good' : 'bad'}">${x.hod_id ? 'HOD set' : 'No HOD'}</span><b>${h(x.name)}</b><br>HOD: ${h(named(x.hod_id) || 'none')}. ${inDept(x).length} lecturers`, btn('Open', () => go('Departments', x.id))));
+    add('<b>New department</b><input id="dname" placeholder="e.g. Public Health" aria-label="Department name">', btn('Add department', async () => { await run('admin_department', { p_id: null, p_name: val('dname'), p_hod: null }); await home(); }));
+    return;
   }
-  for (const x of list) {
-    const box = el('section', `<b>Final exam: ${h(x.title)}</b><br>${h(x.department)}, ${h(x.class)}, ${h(x.lecturer)}. ${x.stage === 'released' ? 'Released to students' : 'Waiting for release'}` +
-      x.rows.map(r => `<div>${h(r.student_id)} ${h(r.name)}: ${r.score ?? '-'} / ${x.out_of}</div>`).join(''));
+  const mine = inDept(d), unused = o.codes.filter(c => c.department_id === d.id);
+  view.append(btn('Back to departments', () => go('Departments')));
+  add(`<label>Department name<input id="name" value="${h(d.name)}"></label><label>HOD or course coordinator<select id="hod">${options(mine, d.hod_id, 'Not appointed')}</select></label>`,
+    btn('Save department', async () => { await run('admin_department', { p_id: d.id, p_name: val('name'), p_hod: val('hod') || null }); await home(); msg.textContent = 'Saved.'; }));
+  const member = (id, on) => run('admin_member', { p_lecturer: id, p_dept: d.id, p_on: on }).then(home);
+  title('Lecturers in this department');
+  mine.forEach(l => add(`<b>${h(l.name)}</b>`, btn(`Take ${l.name} out`, () => member(l.id, false))));
+  const pick = add(`<label>Add a lecturer<select>${options(o.lecturers.filter(l => !l.departments.includes(d.id) && !l.removed), '', 'Choose')}</select></label>`);
+  pick.querySelector('select').onchange = e => member(e.target.value, true).catch(x => { msg.textContent = x.message; });
+  title('Lecturer codes');
+  add(`${unused.map(c => `<div><code>${h(c.code)}</code></div>`).join('') || 'No unused codes.'}<input id="count" type="number" min="1" max="30" placeholder="How many new codes" aria-label="How many new codes">`,
+    btn('Create lecturer codes', async () => { await run('make_codes', { p_dept: d.id, p_count: Number(val('count')) || 1 }); await home(); }));
+  view.append(btn('Delete department', async () => { if (!confirm(`Delete ${d.name}? Lecturers and their classes are kept.`)) return; await run('admin_delete_department', { p_id: d.id }); dept = null; await home(); }));
+}
+
+function staff() {
+  if (!o.lecturers.length) add('No lecturers yet. Open a department to create codes.');
+  o.lecturers.forEach(l => {
+    const names = o.departments.filter(d => l.departments.includes(d.id)).map(d => d.name).join(', ');
+    add(`<span class="pill ${l.removed ? 'bad' : names ? 'good' : ''}">${l.removed ? 'Removed' : names ? 'Active' : 'Not assigned'}</span><b>${h(l.name)}</b><br>${h(names)}`,
+      btn(l.removed ? `Restore ${l.name}` : `Remove ${l.name}`, async () => {
+        if (!confirm(l.removed ? `Let ${l.name} use the app again?` : `Stop ${l.name} using the app? Classes and marks are kept.`)) return;
+        await run('admin_remove_lecturer', { p_id: l.id, p_removed: !l.removed }); await home();
+      }));
+  });
+}
+
+const when = t => new Date(t).toLocaleString('en-GB', { timeZone: 'Africa/Lusaka' });
+function results() {
+  if (!finals.length) return void add('No final results have reached you yet. They appear after the HOD sends them.');
+  add('<b>Combined report, all final exams</b>', btn('Download for Excel', () => save('combined-final-results.csv', combined(finals))), btn('Print or save as PDF', () => printCombined(finals, o.institution.name)));
+  for (const x of finals) {
+    const box = add(`<span class="pill ${x.stage === 'released' ? 'good' : 'due'}">${x.stage === 'released' ? 'Released' : 'To release'}</span><b>${h(x.title)}</b><br>${h(x.department)}, ${h(x.class)}, ${h(x.lecturer)}` +
+      `<details><summary>${x.rows.length} students</summary>${x.rows.map(r => `<div>${h(r.student_id)} ${h(r.name)}: ${r.score ?? '-'} / ${x.out_of}</div>`).join('')}</details>` +
+      `<details><summary>History</summary>${x.history.map(e => `<p>${h(e.action)}: ${h(e.by)}, ${when(e.at)}${e.note ? '. ' + h(e.note) : ''}</p>`).join('')}</details>`);
     if (x.stage === 'admin') {
       box.insertAdjacentHTML('beforeend', '<input placeholder="Reason, if returning" aria-label="Reason">');
       const act = ok => async () => { if (ok && !confirm('Release these results to students?')) return; await run('review_exam', { p_assessment: x.id, p_ok: ok, p_note: box.querySelector('input').value }); await home(); };
       box.append(btn('Release to students', act(true)), btn('Return to lecturer', act(false)));
     }
-    if (x.history.length) box.insertAdjacentHTML('beforeend', `<details><summary>History</summary>${x.history.map(e => `<p>${h(e.action)}: ${h(e.by)}, ${new Date(e.at).toLocaleString('en-GB', { timeZone: 'Africa/Lusaka' })}${e.note ? '. ' + h(e.note) : ''}</p>`).join('')}</details>`);
     x.changes.forEach(m => {
-      box.insertAdjacentHTML('beforeend', `<p>Change for ${h(m.student)}: ${m.old} to ${m.new}. Reason: ${h(m.reason)}. ${new Date(m.at).toLocaleString('en-GB', { timeZone: 'Africa/Lusaka' })} (${m.status === 'admin' ? 'waiting for you' : m.status === 'hod' ? 'with the HOD' : m.status})</p>`);
+      box.insertAdjacentHTML('beforeend', `<p>Change for ${h(m.student)}: ${m.old} to ${m.new}. Reason: ${h(m.reason)}. ${when(m.at)} (${m.status === 'admin' ? 'waiting for you' : m.status === 'hod' ? 'with the HOD' : m.status})</p>`);
       if (m.status === 'admin') for (const [t, ok] of [['Approve change', true], ['Reject change', false]]) box.append(btn(t, async () => { await run('decide_change', { p_id: m.id, p_ok: ok }); await home(); }));
     });
-    box.append(btn('Download for Excel', () => {
-      const cell = v => { let t = String(v ?? ''); if (/^[=+\-@]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob(['\ufeff' + [['Student ID', 'Name', 'Score', 'Out of'], ...x.rows.map(r => [r.student_id, r.name, r.score, x.out_of])].map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
-      a.download = 'final-results.csv'; document.body.append(a); a.click(); a.remove();
-    }));
-    view.append(box);
+    box.append(btn('Download this exam', () => save('final-results.csv', [['Student ID', 'Name', 'Score', 'Out of'], ...x.rows.map(r => [r.student_id, r.name, r.score, x.out_of])])));
   }
 }
 
-async function home() {
-  const { data: { session } } = await db.auth.getSession();
-  if (!session) return login();
-  let o;
-  try { o = await run('admin_overview'); }
-  catch (e) { view.innerHTML = ''; view.append(btn('Log out', logout)); throw e; }
+function settings() {
   const i = o.institution;
-  view.innerHTML = '';
-  const details = el('section', `<b>Institution details</b><input id="iname" value="${h(i.name)}" aria-label="Institution name">
-    ${i.logo?.startsWith('data:image/') ? `<img src="${h(i.logo)}" alt="Logo">` : ''}<label>Logo (with permission)<input id="logo" type="file" accept="image/*"></label>
+  const box = add(`<label>Institution name<input id="iname" value="${h(i.name)}"></label><label>Logo (with permission)<input id="logo" type="file" accept="image/*"></label>
     <label>Standard exam instructions<textarea id="instr" rows="7">${h(i.instructions)}</textarea></label>
-    <label>Digits in a Student ID<input id="digits" type="number" min="1" max="20" value="${i.id_digits ?? ''}"></label>
+    <label>Digits in a Student ID (empty for any length)<input id="digits" type="number" min="1" max="20" value="${i.id_digits ?? ''}"></label>
     <label>Do IDs contain letters?<select id="letters"><option value="false">No</option><option value="true" ${i.id_letters ? 'selected' : ''}>Yes</option></select></label>`);
-  details.append(btn('Save details', async () => {
+  box.append(btn('Save details', async () => {
     const file = document.getElementById('logo').files[0];
     await run('admin_save', { p: { name: val('iname'), instructions: val('instr'), id_digits: val('digits'), id_letters: val('letters'), logo: file ? await shrink(file) : null } });
     await home(); msg.textContent = 'Saved.';
   }));
-  const add = el('section', '<b>New department</b><input id="dname" placeholder="e.g. Public Health" aria-label="Department name">');
-  add.append(btn('Add department', async () => { await run('admin_department', { p_id: null, p_name: val('dname'), p_hod: null }); await home(); }));
-  view.append(details, add);
-  o.departments.forEach((d, n) => {
-    const unused = o.codes.filter(c => c.department_id === d.id);
-    const box = el('section', `<input id="d${n}" value="${h(d.name)}" aria-label="Department name">
-      <label>HOD or course coordinator<select id="h${n}">${options(o.lecturers.filter(l => l.departments.includes(d.id)), d.hod_id, 'Not appointed')}</select></label>
-      <details><summary>Unused lecturer codes (${unused.length})</summary>${unused.map(c => `<div><code>${h(c.code)}</code></div>`).join('')}</details>
-      <input id="c${n}" type="number" min="1" max="30" placeholder="How many new codes" aria-label="How many new codes">`);
-    box.append(btn('Save department', async () => { await run('admin_department', { p_id: d.id, p_name: val('d' + n), p_hod: val('h' + n) || null }); await home(); msg.textContent = 'Saved.'; }),
-      btn('Create lecturer codes', async () => { await run('make_codes', { p_dept: d.id, p_count: Number(val('c' + n)) || 1 }); await home(); }),
-      btn('Delete department', async () => { if (!confirm(`Delete ${d.name}? Lecturers and their classes are kept.`)) return; await run('admin_delete_department', { p_id: d.id }); await home(); }));
-    const member = (l, on) => async () => { await run('admin_member', { p_lecturer: l.id, p_dept: d.id, p_on: on }); await home(); };
-    box.append(el('p', '<b>Lecturers in this department</b>'));
-    const mine = o.lecturers.filter(l => l.departments.includes(d.id));
-    mine.forEach(l => box.append(btn(`Take ${l.name} out`, member(l, false))));
-    if (!mine.length) box.append(el('p', 'None yet.'));
-    const add = el('label', `Add a lecturer<select>${options(o.lecturers.filter(l => !l.departments.includes(d.id) && !l.removed), '', 'Choose')}</select>`);
-    add.querySelector('select').onchange = e => { const l = o.lecturers.find(x => x.id === e.target.value); if (l) member(l, true)().catch(x => { msg.textContent = x.message; }); };
-    box.append(add);
-    view.append(box);
-  });
-  const staff = el('section', `<b>Lecturers (${o.lecturers.length})</b>`);
-  o.lecturers.forEach(l => {
-    staff.append(el('p', `${h(l.name)}${l.departments.length ? '' : ' (not assigned)'}`), btn(l.removed ? `Restore ${l.name}` : `Remove ${l.name}`, async () => {
-      if (!confirm(l.removed ? `Let ${l.name} use the app again?` : `Stop ${l.name} using the app? Classes and marks are kept.`)) return;
-      await run('admin_remove_lecturer', { p_id: l.id, p_removed: !l.removed }); await home();
-    }));
-  });
-  view.append(staff);
-  await finals();
   view.append(btn('Log out', logout));
 }
 home().catch(e => { msg.textContent = e.message; });

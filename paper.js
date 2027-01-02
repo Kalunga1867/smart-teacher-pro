@@ -158,13 +158,16 @@ async function paperScan(c) {
   const students = load('stp_cache')?.classes.find(k => k.id === c.id)?.students || (await roster(c)).map(e => ({ id: e.student_id, sid: e.profiles.student_id, name: e.profiles.full_name }));
   header('Scan answer sheets', () => paperForm(c));
   view.insertAdjacentHTML('beforeend', `<p>${h(p.title)}. Lay the sheet flat, show all four squares. ${(load('stp_scans') || []).length} mark(s) waiting to send.</p><label for="shot">Photo of one sheet</label><input id="shot" type="file" accept="image/*" capture="environment"><div id="result"></div>`);
-  document.getElementById('shot').onchange = async e => {
-    const box = document.getElementById('result');
-    try {
-      const img = await createImageBitmap(e.target.files[0]), canvas = document.createElement('canvas');
-      canvas.width = 900; canvas.height = Math.round(900 * img.height / img.width);
-      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      const r = readSheet(canvas, p.digits, qs);
+  let auto = false, stream;
+  const video = document.createElement('video');
+  video.muted = true; video.playsInline = true; video.style.width = '100%'; video.hidden = true;
+  const box = document.getElementById('result');
+  box.before(video);
+  const stop = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; video.hidden = true; };
+  const frame = (source, w, ht) => { const cv = document.createElement('canvas'); cv.width = 900; cv.height = Math.round(900 * ht / w); cv.getContext('2d').drawImage(source, 0, 0, cv.width, cv.height); return readSheet(cv, p.digits, qs); };
+  const beep = () => { try { const ac = new AudioContext(), o = ac.createOscillator(); o.connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.15); } catch {} navigator.vibrate?.(100); };
+  // Every result is checked by the lecturer before it saves
+  const show = r => {
       const match = students.find(s => String(s.sid).replace(/\D/g, '').slice(-p.digits).padStart(p.digits, '0') === r.id);
       box.innerHTML = `<p>ID read: <b>${h(r.id)}</b>. Check every answer against the sheet.</p><label for="who2">Student</label><select id="who2"><option value="">Choose the student</option>${students.map(s => `<option value="${s.id}" ${s === match ? 'selected' : ''}>${h(s.sid)} ${h(s.name)}</option>`).join('')}</select>` +
         qs.map((q, k) => `<label class="${r.answers[k] ? '' : 'bad'}">Question ${k + 1}${r.answers[k] ? '' : ': blank or unclear'}<select data-k="${k}"><option value="">Blank</option>${q.options.slice(0, 4).map((_, i) => `<option value="${L[i]}" ${r.answers[k] === L[i] ? 'selected' : ''}>${q.tf ? q.options[i] : L[i]}</option>`).join('')}</select></label>`).join('');
@@ -175,9 +178,32 @@ async function paperScan(c) {
         const mark = qs.reduce((n, q, k) => n + (chosen[k] === q.answer ? q.marks : 0), 0), out = qs.reduce((n, q) => n + q.marks, 0);
         store('stp_scans', [...(load('stp_scans') || []).filter(x => !(x.cls === c.id && x.student === student && x.title === p.title)), { uid: me?.id || load('stp_cache')?.uid, cls: c.id, student, mark, out, title: p.title }]);
         await sendScans();
-        box.innerHTML = `<p><b>${mark} out of ${out}</b> saved. Photograph the next sheet.</p>`; document.getElementById('shot').value = '';
+        box.innerHTML = `<p><b>${mark} out of ${out}</b> saved. Scan the next sheet.</p>`; document.getElementById('shot').value = ''; if (auto) await camera();
       }, false));
-    } catch (err) { box.innerHTML = ''; say(err.message || 'That photo could not be read.'); }
+  };
+  async function camera() {
+    auto = true;
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 } } }); }
+    catch { say('The camera could not start. Take a photo instead.'); return; }
+    video.srcObject = stream; video.hidden = false; await video.play();
+    let last = '';
+    const look = () => {
+      if (!video.isConnected || !stream) return stop();
+      try {
+        const r = frame(video, video.videoWidth, video.videoHeight), key = JSON.stringify(r);
+        // Two identical reads in a row, so a moving sheet is not accepted
+        if (key === last && !r.id.includes('?')) { stop(); beep(); return show(r); }
+        last = key;
+      } catch { last = ''; }
+      setTimeout(look, 600);
+    };
+    look();
+    const poll = setInterval(() => { if (!video.isConnected) { stop(); clearInterval(poll); } }, 1000);
+  }
+  box.before(btn('Start automatic scanning', async () => { stop(); box.innerHTML = ''; await camera(); }, false), btn('Stop camera', () => { auto = false; stop(); }));
+  document.getElementById('shot').onchange = async e => {
+    try { const img = await createImageBitmap(e.target.files[0]); auto = false; stop(); show(frame(img, img.width, img.height)); }
+    catch (err) { box.innerHTML = ''; say(err.message || 'That photo could not be read.'); }
   };
 }
 

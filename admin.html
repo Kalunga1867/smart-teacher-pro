@@ -123,19 +123,25 @@ async function home() {
   o.departments.forEach((d, n) => {
     const unused = o.codes.filter(c => c.department_id === d.id);
     const box = el('section', `<input id="d${n}" value="${h(d.name)}" aria-label="Department name">
-      <label>HOD or course coordinator<select id="h${n}">${options(o.lecturers, d.hod_id, 'Not appointed')}</select></label>
+      <label>HOD or course coordinator<select id="h${n}">${options(o.lecturers.filter(l => l.departments.includes(d.id)), d.hod_id, 'Not appointed')}</select></label>
       <details><summary>Unused lecturer codes (${unused.length})</summary>${unused.map(c => `<div><code>${h(c.code)}</code></div>`).join('')}</details>
       <input id="c${n}" type="number" min="1" max="30" placeholder="How many new codes" aria-label="How many new codes">`);
     box.append(btn('Save department', async () => { await run('admin_department', { p_id: d.id, p_name: val('d' + n), p_hod: val('h' + n) || null }); await home(); msg.textContent = 'Saved.'; }),
       btn('Create lecturer codes', async () => { await run('make_codes', { p_dept: d.id, p_count: Number(val('c' + n)) || 1 }); await home(); }),
       btn('Delete department', async () => { if (!confirm(`Delete ${d.name}? Lecturers and their classes are kept.`)) return; await run('admin_delete_department', { p_id: d.id }); await home(); }));
+    const member = (l, on) => async () => { await run('admin_member', { p_lecturer: l.id, p_dept: d.id, p_on: on }); await home(); };
+    box.append(el('p', '<b>Lecturers in this department</b>'));
+    const mine = o.lecturers.filter(l => l.departments.includes(d.id));
+    mine.forEach(l => box.append(btn(`Take ${l.name} out`, member(l, false))));
+    if (!mine.length) box.append(el('p', 'None yet.'));
+    const add = el('label', `Add a lecturer<select>${options(o.lecturers.filter(l => !l.departments.includes(d.id) && !l.removed), '', 'Choose')}</select>`);
+    add.querySelector('select').onchange = e => { const l = o.lecturers.find(x => x.id === e.target.value); if (l) member(l, true)().catch(x => { msg.textContent = x.message; }); };
+    box.append(add);
     view.append(box);
   });
   const staff = el('section', `<b>Lecturers (${o.lecturers.length})</b>`);
   o.lecturers.forEach(l => {
-    const row = el('label', `${h(l.name)}<select>${options(o.departments, l.department_id, 'No department')}</select>`);
-    row.querySelector('select').onchange = async e => { try { await run('admin_assign', { p_lecturer: l.id, p_dept: e.target.value || null }); await home(); msg.textContent = 'Saved.'; } catch (x) { msg.textContent = x.message; } };
-    staff.append(row, btn(l.removed ? `Restore ${l.name}` : `Remove ${l.name}`, async () => {
+    staff.append(el('p', `${h(l.name)}${l.departments.length ? '' : ' (not assigned)'}`), btn(l.removed ? `Restore ${l.name}` : `Remove ${l.name}`, async () => {
       if (!confirm(l.removed ? `Let ${l.name} use the app again?` : `Stop ${l.name} using the app? Classes and marks are kept.`)) return;
       await run('admin_remove_lecturer', { p_id: l.id, p_removed: !l.removed }); await home();
     }));

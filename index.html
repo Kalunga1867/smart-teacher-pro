@@ -415,6 +415,11 @@ async function onlineHome() {
   if (!work.length) ul.textContent = 'Nothing yet.';
   work.filter(a => !(lect && a.results_released)).slice(0, 3).forEach(a => ul.append(row(a.title, `${a.classes.name}, ${a.kind}`, btn('Open', () => lect ? classScreen(a.classes, lect) : intro(a)))));
   bar();
+  if (lect) db.rpc('my_department').then(({ data }) => {
+    const grid = view.querySelector('.tiles');
+    if (!data?.length || !grid) return;
+    const b = btn('', myDepartment); b.innerHTML = icon('people') + 'My department'; grid.prepend(b);
+  });
   if (access?.state === 'grace') view.querySelector('.hero').before(row('Contract ended', `You can view and download records until ${access.last_day}. Nothing new can be started.`));
   const notes = await db.rpc('notifications');
   if (notes.data?.length && view.querySelector('.hero')) view.querySelector('.hero').after(btn(`Notifications (${notes.data.length})`, alerts));
@@ -428,8 +433,12 @@ async function classes() {
   if (!list.length) ul.textContent = lect ? 'No classes yet.' : 'No classes yet. Ask your lecturer for the class code.';
   list.forEach(c => ul.append(row(c.subject ? `${c.name}: ${c.subject}` : c.name, lect ? `Class code: ${c.code}. Students: ${c.enrolments[0]?.count ?? 0}` : 'Joined', btn('Open', () => classScreen(c, lect)))));
   if (lect) view.append(btn('Archived classes', archivedClasses));
+  if (lect) db.from('dept_members').select('department_id, departments(name)').eq('lecturer_id', me.id).then(({ data }) => {
+    const form = view.querySelector('form');
+    if (data?.length > 1 && form) form.querySelector('button').insertAdjacentHTML('beforebegin', `<label for="dept">Department</label><select id="dept" required><option value="">Choose</option>${data.map(m => `<option value="${m.department_id}">${h(m.departments.name)}</option>`).join('')}</select>`);
+  });
   onSubmit(async () => {
-    check(lect ? await db.from('classes').insert({ name: val('new'), subject: val('subject') }) : await db.rpc('join_class', { p_code: val('new') }));
+    check(lect ? await db.from('classes').insert({ name: val('new'), subject: val('subject'), department_id: val('dept') || null }) : await db.rpc('join_class', { p_code: val('new') }));
     await classes();
   });
 }
@@ -577,9 +586,6 @@ function more() {
   }
   item('items', 'cap', 'Results and reports', lect ? 'Class performance, PDF and CSV exports' : 'Your released results', lect ? reports : results);
   item('items', 'bell', 'Notifications', lect ? 'Enrolments, submissions and exam alerts' : 'New work, deadlines and results', alerts);
-  if (lect) db.rpc('my_department').then(({ data }) => {
-    if (data) item('items', 'people', 'My department', `${h(data.name)}: you are HOD or coordinator`, myDepartment);
-  });
   item('items', 'person', 'My profile', 'Details, password and account', profileScreen);
   if (lect) item('items', 'work', 'Download backup', 'All marks and attendance as spreadsheet files', backup);
   item('items', 'people', 'Help and privacy', 'How to use the app and what it keeps', help);
@@ -978,12 +984,15 @@ async function openNote(n) {
 }
 
 async function myDepartment() {
-  const d = check(await db.rpc('my_department'));
-  if (!d) return say('You are not an HOD or coordinator.');
-  header(d.name, home);
-  view.insertAdjacentHTML('beforeend', `<h3>Lecturers</h3><ul></ul><h3>Unused lecturer codes</h3><p>${d.codes.map(h).join('<br>') || 'None'}</p>`);
-  view.querySelector('ul').append(...d.lecturers.map(l => row(l.name, `${l.email || ''}. ${l.classes} classes`)));
-  view.append(btn('Final exam results', reviews, false), btn('Which exams are Final?', finalChoice), btn('Create one lecturer code', async () => { check(await db.rpc('make_codes', { p_dept: d.id, p_count: 1 })); await myDepartment(); }, false));
+  const list = check(await db.rpc('my_department'));
+  if (!list.length) return say('You are not an HOD or coordinator.');
+  header('My department', home);
+  view.append(btn('Final exam results', reviews, false), btn('Which exams are Final?', finalChoice));
+  list.forEach(d => {
+    view.insertAdjacentHTML('beforeend', `<h3>${h(d.name)}</h3><ul></ul><p>Unused lecturer codes: ${d.codes.map(h).join(', ') || 'none'}</p>`);
+    [...view.querySelectorAll('ul')].at(-1).append(...d.lecturers.map(l => row(l.name, `${l.email || ''}. ${l.classes} classes`)));
+    view.append(btn(`Create a lecturer code for ${d.name}`, async () => { check(await db.rpc('make_codes', { p_dept: d.id, p_count: 1 })); await myDepartment(); }));
+  });
 }
 
 async function reviews() {
@@ -1101,13 +1110,14 @@ async function editor(c, a) {
     <label for="q">Question (show a blank as ____)</label><textarea id="q" rows="3" required></textarea>
     <label for="opts">Choices, one per line. For matching: term = meaning</label><textarea id="opts" rows="4"></textarea>
     <label for="ans">Correct answer (empty for essay). Separate other accepted answers with |</label><input id="ans">
+    <label for="rubric">Essay marking points, one per line: point | marks</label><textarea id="rubric" rows="3"></textarea>
     <label for="why">Explanation shown after release</label><textarea id="why" rows="2"></textarea>
     ${field('marks', 'Marks', 'number')}
     <button>Save question</button></form>`;
   let editing = null;
   const set = (id, v) => { document.getElementById(id).value = v ?? ''; };
   qs.forEach((q, i) => view.querySelector('ul').append(row(`${i + 1}. ${q.prompt}`, `${q.marks} marks`,
-    btn('Edit', () => { editing = q.id; set('type', q.kind); set('q', q.prompt); set('opts', optionText(q)); set('ans', q.kind === 'matching' ? '' : q.correct_answer); set('why', q.explanation); set('marks', q.marks); document.getElementById('q').focus(); }),
+    btn('Edit', () => { editing = q.id; set('type', q.kind); set('q', q.prompt); set('opts', optionText(q)); set('ans', q.kind === 'matching' ? '' : q.correct_answer); set('why', q.explanation); set('rubric', q.rubric); set('marks', q.marks); document.getElementById('q').focus(); }),
     btn('Save to bank', async () => { check(await db.from('bank_questions').insert({ ...copyFields(q), subject: c.subject })); say('Saved to the question bank.'); }),
     btn('Delete', async () => { if (!await ask('Delete this question?', 'Delete')) return; check(await db.from('questions').delete().eq('id', q.id)); await editor(c, a); }))));
   view.append(btn('Draft questions with AI', () => aiForm(c, a)), btn('Add from question bank', () => pick(c, a)), btn('Publish to students', async () => {
@@ -1118,7 +1128,7 @@ async function editor(c, a) {
   }, false), btn('Back', () => workBranch(c, true, a.kind === 'assignment')));
   onSubmit(async () => {
     const kind = val('type'), made = build(kind, val('opts'), val('ans'));
-    const q = { assessment_id: a.id, kind, prompt: val('q'), ...made, explanation: val('why') || null, marks: +val('marks') };
+    const q = { assessment_id: a.id, kind, prompt: val('q'), rubric: val('rubric') || null, ...made, explanation: val('why') || null, marks: +val('marks') };
     check(editing ? await db.from('questions').update(q).eq('id', editing)
       : await db.from('questions').insert({ ...q, position: Math.max(0, ...qs.map(x => x.position)) + 1 }));
     await editor(c, a);
@@ -1280,7 +1290,7 @@ async function take(a) {
 
 async function marking(c, a) {
   check(await db.rpc('close_expired', { p_assessment: a.id }));
-  const tries = check(await db.from('attempts').select('*, answers(*, questions(prompt, marks, position, correct_answer))').eq('assessment_id', a.id));
+  const tries = check(await db.from('attempts').select('*, answers(*, questions(prompt, marks, position, correct_answer, rubric))').eq('assessment_id', a.id));
   const class_ = check(await db.from('enrolments').select('student_id, profiles(full_name, student_id)').eq('class_id', c.id));
   a = check(await db.from('assessments').select('*').eq('id', a.id).single());
   view.innerHTML = `<h2>${h(a.title)}</h2>`;
@@ -1312,6 +1322,16 @@ async function marking(c, a) {
         await marking(c, a); say(waiting ? 'Change sent to the HOD and management for approval.' : 'Marks saved.');
       } catch (err) { say(err.message); }
     };
+    // Tick the points the student covered and the mark adds up
+    ans.forEach((n, i) => {
+      const points = (n.questions.rubric || '').split('\n').map(l => l.split('|')).filter(p => p.length > 1 && Number(p[1]) > 0);
+      const input = f.querySelector(`[data-m="${i}"]`);
+      if (!points.length || !input) return;
+      const box = document.createElement('div');
+      box.innerHTML = points.map(p => `<label><input type="checkbox" value="${Number(p[1])}" style="width:auto;margin-right:8px">${h(p[0])} (${Number(p[1])})</label>`).join('');
+      box.onchange = () => { input.value = Math.min(n.questions.marks, [...box.querySelectorAll(':checked')].reduce((x, c) => x + Number(c.value), 0)); };
+      input.before(box);
+    });
     view.append(f);
     if (t && a.allow_files) fileLinks(f, `${a.id}/${e.student_id}`).catch(x => say(x.message));
     if (t) view.append(btn('Allow another attempt', async () => {

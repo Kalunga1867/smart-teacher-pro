@@ -194,6 +194,16 @@ function settings() {
     await run('admin_save', { p: { name: val('iname'), instructions: val('instr'), id_digits: val('digits'), id_letters: val('letters'), logo: file ? await shrink(file) : null } });
     await home(); msg.textContent = 'Saved.';
   }));
+  const m = i.pay_methods || {}, mob = m.mobile || {}, bank = m.bank || {};
+  const f = (id, label, v) => `<label>${label}<input id="${id}" value="${h(v)}"></label>`;
+  const pay = add(`<b>Payment details students see</b><br>Leave a part empty if you do not use it.${f('mnet', 'Mobile money network', mob.network)}${f('mnum', 'Mobile money number', mob.number)}${f('mname', 'Mobile account name', mob.name)}${f('bbank', 'Bank', bank.bank)}${f('bbr', 'Branch', bank.branch)}${f('bname', 'Bank account name', bank.name)}${f('bnum', 'Bank account number', bank.number)}`);
+  pay.append(btn('Save payment details', async () => {
+    if (!confirm('Check the numbers carefully. Students will send money to them. Save?')) return;
+    await run('admin_pay_methods', { p: { mobile: val('mnum') ? { network: val('mnet'), number: val('mnum'), name: val('mname') } : null, bank: val('bnum') ? { bank: val('bbank'), branch: val('bbr'), name: val('bname'), number: val('bnum') } : null } });
+    await home(); msg.textContent = 'Saved.';
+  }));
+  const fin = add('<b>Finance officer</b><br>Create a code, then the officer registers at finance.html.');
+  fin.append(btn('Create finance code', async () => { const code = await run('admin_finance_code'); fin.insertAdjacentHTML('beforeend', `<p><code>${h(code)}</code></p>`); }));
   view.append(btn('Log out', logout));
 }
 home().catch(e => { msg.textContent = e.message; });

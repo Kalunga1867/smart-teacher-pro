@@ -402,6 +402,7 @@ async function onlineHome() {
   document.body.className = '';
   me = check(await db.from('profiles').select('*, institutions(name)').eq('id', session.user.id).maybeSingle());
   if (!me) return finishScreen(session.user);
+  if (me.role === 'finance') { chrome(false); view.innerHTML = '<h2>Finance account</h2><p><a href="finance.html">Open finance page</a></p>'; view.append(btn('Sign out', logout)); return; }
   if (me.role === 'admin') { chrome(false); view.innerHTML = '<h2>Admin account</h2><p>Use the institution admin page.</p><p><a href="admin.html">Open admin page</a></p>'; view.append(btn('Sign out', logout)); return; }
   const lect = me.role === 'lecturer';
   document.getElementById('who').textContent = [me.institutions?.name, `${lect ? 'Lecturer' : 'Student'}: ${me.full_name}`].filter(Boolean).join(' · ');
@@ -423,6 +424,11 @@ async function onlineHome() {
   if (!work.length) ul.textContent = 'Nothing yet.';
   work.filter(a => !(lect && a.results_released)).slice(0, 3).forEach(a => ul.append(row(a.title, `${a.classes.name}, ${a.kind}`, btn('Open', () => lect ? classScreen(a.classes, lect) : intro(a)))));
   bar();
+  if (!lect) db.rpc('my_fees').then(({ data }) => {
+    const grid = view.querySelector('.tiles');
+    if (!data || !grid) return;
+    const b = btn('', fees); b.innerHTML = icon('book') + `Fees ${data.fee ? data.pct + '%' : ''}`; grid.prepend(b);
+  });
   if (lect) rings().catch(() => {});
   if (lect) db.rpc('my_department').then(({ data }) => {
     const grid = view.querySelector('.tiles');
@@ -1070,6 +1076,35 @@ async function rings() {
   spot.after(box);
 }
 
+const kwacha = n => 'K' + Number(n).toLocaleString('en-ZM', { maximumFractionDigits: 2 });
+const smallPhoto = file => createImageBitmap(file).then(img => { const k = Math.min(1, 900 / Math.max(img.width, img.height)), cv = document.createElement('canvas'); cv.width = img.width * k; cv.height = img.height * k; cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); return cv.toDataURL('image/jpeg', 0.6); });
+async function fees() {
+  const d = check(await db.rpc('my_fees'));
+  if (!d) return say('Join a class first.');
+  header('Fees', home);
+  const m = d.methods || {}, paid = d.payments.filter(p => p.status === 'approved').reduce((n, p) => n + p.amount, 0);
+  const need = [['Tests and assignments', d.work], ['Mid-term exams', d.mid], ['Final exams', d.final]].filter(x => x[1] !== null)
+    .map(([t, v]) => `<div>${t}: ${v}%${d.pct >= v ? ' ✓' : `, pay ${kwacha(Math.max(0, d.fee * v / 100 - paid - d.bursary))} more`}</div>`).join('');
+  view.insertAdjacentHTML('beforeend', `<div class="card"><b>${d.fee ? d.pct + '% paid' : 'No fee has been set yet'}</b><progress max="100" value="${d.fee ? d.pct : 0}" style="width:100%"></progress><div>Fee ${kwacha(d.fee)}. Paid ${kwacha(paid)}. Bursary ${kwacha(d.bursary)}.</div>${need}</div>
+    <div class="card"><b>Where to pay</b>${m.mobile ? `<p>${h(m.mobile.network)} ${h(m.mobile.number)}<br>${h(m.mobile.name)}</p>` : ''}${m.bank ? `<p>${h(m.bank.bank)}, ${h(m.bank.branch)}<br>${h(m.bank.name)}<br>${h(m.bank.number)}</p>` : ''}${m.mobile || m.bank ? '' : '<p>Your institution has not added payment details.</p>'}</div>` +
+    (m.mobile || m.bank ? `<form><b>After paying, send the details</b><label for="how">Method</label><select id="how">${m.mobile ? '<option value="mobile">Mobile money</option>' : ''}${m.bank ? '<option value="bank">Bank</option>' : ''}</select>${field('amt', 'Amount in kwacha', 'number')}${field('ref', 'Transaction ID or slip reference')}<label for="slip">Photo of bank slip (bank only)</label><input id="slip" type="file" accept="image/*"><button>Send to finance</button></form>` : '') + '<ul></ul>');
+  view.querySelector('ul').append(...d.payments.map(p => {
+    const li = row(`${kwacha(p.amount)} ${p.status}`, `${p.reference || p.method}, ${when(p.at)}${p.note ? '. ' + p.note : ''}`);
+    if (p.status === 'approved') li.append(btn('Receipt', () => {
+      header('Receipt', fees);
+      view.insertAdjacentHTML('beforeend', `<div class="card"><h2>${h(d.institution)}</h2><p><b>Receipt No. ${p.receipt_no}</b></p><p>Received from: ${h(d.name)} (${h(d.student_id)})<br>Amount: ${kwacha(p.amount)}<br>Method: ${h(p.method)}<br>Reference: ${h(p.reference || '-')}<br>Date: ${when(p.at)}<br>For: Tuition fees</p></div>`);
+      view.append(btn('Print or save as PDF', () => print()));
+    }));
+    return li;
+  }));
+  if (m.mobile || m.bank) onSubmit(async () => {
+    const file = document.getElementById('slip').files[0];
+    if (val('how') === 'bank' && !file) throw new Error('Attach a photo of the slip.');
+    check(await db.rpc('submit_payment', { p_amount: +val('amt'), p_method: val('how'), p_reference: val('ref'), p_slip: file ? await smallPhoto(file) : null }));
+    await fees(); say('Sent. Finance will check it.');
+  });
+}
+
 async function classScreen(c, lect) {
   header(c.name, lect ? classes : home);
   flip(view);
@@ -1078,7 +1113,7 @@ async function classScreen(c, lect) {
       ['plan', 'Attendance', () => register(c)], ['people', 'Students', () => students(c)], ['cap', 'Results', () => classResults(c)],
       ['book', 'Lesson planner', () => plan(c)], ['note', 'Printed exam', () => paperForm(c)], ['work', 'Class list', () => classList(c)], ['more', 'Settings', () => manageClass(c)]]
     : [['live', 'Live class', () => links(c, false, 'live')], ['note', 'Notes', () => links(c, false, 'notes')], ['exam', 'Tests and exams', () => workBranch(c, false, false)], ['work', 'Assignments', () => workBranch(c, false, true)],
-      ['plan', 'My attendance', () => myAttendance(c)], ['cap', 'My results', () => results(c)]];
+      ['plan', 'My attendance', () => myAttendance(c)], ['cap', 'My results', () => results(c)], ['book', 'Fees', () => fees()]];
   tiles.forEach(([i, t, fn]) => { const x = btn('', fn); x.innerHTML = icon(i) + `<span>${t}</span>`; view.querySelector('.tiles').append(x); });
   if (!lect) return;
   const info = document.getElementById('info');
@@ -1484,7 +1519,7 @@ function aiForm(c, a) {
 let busyWork = null, backAt = 0, trail = [];
 ['home', 'landing', 'authScreen', 'classes', 'classScreen', 'workBranch', 'newWork', 'editor', 'aiForm', 'pick', 'marking', 'intro', 'register', 'students', 'myAttendance',
   'classList', 'manageClass', 'archivedClasses', 'gradebook', 'records', 'entry', 'settings', 'comment', 'myGrades', 'plan', 'planner', 'workList', 'bank', 'bankForm',
-  'myDepartment', 'paperForm', 'paperScan', 'reviews', 'finalChoice', 'reports', 'results', 'resultGroup', 'resultDetail', 'classResults', 'classGroup', 'scores', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
+  'myDepartment', 'fees', 'paperForm', 'paperScan', 'reviews', 'finalChoice', 'reports', 'results', 'resultGroup', 'resultDetail', 'classResults', 'classGroup', 'scores', 'links', 'alerts', 'profileScreen', 'passwordScreen', 'backup', 'help', 'offlineRegister'].forEach(name => {
   const fn = window[name];
   if (typeof fn !== 'function') return;
   window[name] = (...args) => {

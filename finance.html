@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>Finance</title>
+<style>
+body{margin:0 auto;max-width:520px;padding:0 12px 96px;background:#f8f2e7;color:#1f2422;font:14px/1.45 system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;margin:0 -12px 12px;padding:16px;background:#135e52;color:#fff}header b{font-size:17px}header small{display:block;opacity:.75}
+header img,header i{width:44px;height:44px;border-radius:12px;background:#fff;color:#135e52;object-fit:contain;display:grid;place-items:center;font:bold 10px sans-serif;flex:none}
+input,select,textarea,button{box-sizing:border-box;width:100%;padding:12px;margin-top:8px;border-radius:12px;border:1px solid #e6dccb;background:#fff;color:#1f2422;font:16px system-ui}
+button{background:#135e52;color:#fff;font-weight:700;font-size:14px;border:0}button.plain{background:#fff;color:#135e52;border:1px solid #e6dccb}button.danger{background:#fff;color:#c8371f;border:1px solid #f0cfc8}
+section{background:#fff;border-radius:16px;padding:14px;margin-top:10px;box-shadow:0 3px 12px #0001}h3{font-size:12px;color:#66716c;margin:18px 0 4px;text-transform:uppercase}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.grid section{margin:0}.grid b{display:block;font-size:24px}
+.pill{float:right;font-size:11px;font-weight:700;padding:4px 10px;border-radius:20px;background:#eee}.due{background:#e8821e;color:#fff}.bad{background:#fbe3df;color:#c8371f}.good{background:#dff0e8;color:#135e52}
+nav{position:fixed;left:8px;right:8px;bottom:8px;max-width:504px;margin:auto;display:flex;background:#fff;border-radius:18px;padding:4px;box-shadow:0 4px 18px #0002}
+nav button{background:none;color:#66716c;font-size:11px;padding:10px 0;margin:0}nav button.on{color:#135e52;border-bottom:3px solid #e8821e;border-radius:0}
+#msg{font-weight:700;color:#c8371f;position:sticky;top:0;background:#f8f2e7;margin:0}[hidden]{display:none!important}code{font-size:16px}
+@media print{header,nav,button,#msg{display:none!important}}
+body{background:#f9fafb;color:#111827}header{background:#fff;color:#111827;border-bottom:1px solid #e5e7eb}header img,header i{border:1px solid #e5e7eb;color:#0f6b55}
+section{box-shadow:none;border:1px solid #e5e7eb;border-radius:12px}input,select,textarea,button{border-radius:10px;border-color:#e5e7eb}button{background:#0f6b55}button.plain{color:#0f6b55}
+nav{left:0;right:0;bottom:0;border-radius:0;box-shadow:none;border-top:1px solid #e5e7eb}.grid b{font-size:28px}#msg{background:#f9fafb}
+.flags{display:flex;gap:3px;margin-top:4px}.flags u{width:12px;height:4px;border-radius:2px;background:#c8371f}.flags u:nth-child(2){background:#1f2422}.flags u:nth-child(3){background:#e8821e}
+.bars{display:flex;gap:8px;align-items:flex-end;margin-top:10px;text-align:center;font-size:10px;color:#6b7280}.bars div{flex:1}.bars i{display:block;background:#0f6b55;border-radius:4px 4px 0 0;margin:2px 0 4px}.bars .low i{background:#e3b04b}
+</style></head><body>
+<header id="top"><i>K</i><div><b>Finance office</b><small>Smart Teacher Pro</small></div></header>
+<p id="msg" role="status"></p><div id="view"></div><nav hidden></nav>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db = supabase.createClient('https://whkbnucfesiqydobbrrm.supabase.co', 'sb_publishable_WBydI_HpWnUmAya0xLhPzQ_oHwuFhvK', { auth: { storageKey: 'stp-finance' } });
+const view = document.getElementById('view'), msg = document.getElementById('msg');
+const h = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const val = id => document.getElementById(id).value.trim();
+const el = (tag, html) => { const e = document.createElement(tag); e.innerHTML = html; return e; };
+function btn(text, fn) {
+  const b = el('button', h(text)); b.type = 'button';
+  if (/^(Remove|Delete|Take)/.test(text)) b.className = 'danger'; else if (/^(Back|Return|Reject|Log out|Download|Print|Open|Restore|Create lecturer)/.test(text)) b.className = 'plain';
+  b.onclick = async () => { b.disabled = true; msg.textContent = ''; try { await fn(); } catch (e) { msg.textContent = e.message; } b.disabled = false; };
+  return b;
+}
+const run = async (name, args) => { const { data, error } = await db.rpc(name, args); if (error) throw error; return data; };
+const options = (list, chosen, none) => `<option value="">${none}</option>` + list.map(x => `<option value="${x.id}" ${x.id === chosen ? 'selected' : ''}>${h(x.name)}</option>`).join('');
+
+function login() {
+  view.innerHTML = `<input id="email" type="email" placeholder="Email" aria-label="Email"><input id="pass" type="password" placeholder="Password (10 characters or more)" aria-label="Password">
+    <section><b>First time only</b><input id="name" placeholder="Your full name" aria-label="Your full name"><input id="code" placeholder="Admin code from the app owner" aria-label="Admin code"></section>`;
+  const creds = () => ({ email: val('email'), password: document.getElementById('pass').value });
+  const profile = () => run('complete_profile', { p: { role: 'admin', full_name: val('name'), invite: val('code') } });
+  view.querySelector('input#pass').after(btn('Log in', async () => { const { error } = await db.auth.signInWithPassword(creds()); if (error) throw error; await home(); }));
+  view.querySelector('section').append(btn('Create admin account', async () => {
+    if (!val('name') || !val('code')) throw new Error('Enter your name and the admin code.');
+    if (creds().password.length < 10) throw new Error('Use at least 10 characters.');
+    const { error } = await db.auth.signUp(creds());
+    if (error) { const r = await db.auth.signInWithPassword(creds()); if (r.error) throw error; }
+    await profile(); await home();
+  }));
+}
+let tab = 'Payments', o;
+const add = (html, ...b) => { const s = el('section', html); s.append(...b); view.append(s); return s; };
+const K = n => 'K' + Number(n).toLocaleString('en-ZM', { maximumFractionDigits: 2 });
+const when = t => new Date(t).toLocaleString('en-GB', { timeZone: 'Africa/Lusaka' });
+const act = (name, args, done = 'Saved.') => async () => { await run(name, args); await home(); msg.textContent = done; };
+async function logout() { await db.auth.signOut(); document.querySelector('nav').hidden = true; login(); }
+function login() {
+  view.innerHTML = `<input id="email" type="email" placeholder="Email" aria-label="Email"><input id="pass" type="password" placeholder="Password (10 characters or more)" aria-label="Password">
+    <section><b>First time only</b><input id="name" placeholder="Your full name" aria-label="Your full name"><input id="code" placeholder="Finance code from your admin" aria-label="Finance code"></section>`;
+  const creds = () => ({ email: val('email'), password: document.getElementById('pass').value });
+  view.querySelector('#pass').after(btn('Log in', async () => { const { error } = await db.auth.signInWithPassword(creds()); if (error) throw error; await home(); }));
+  view.querySelector('section').append(btn('Create finance account', async () => {
+    if (!val('name') || !val('code') || creds().password.length < 10) throw new Error('Enter your name, code and a password of 10 characters or more.');
+    const { error } = await db.auth.signUp(creds());
+    if (error) { const r = await db.auth.signInWithPassword(creds()); if (r.error) throw error; }
+    await run('complete_profile', { p: { role: 'finance', full_name: val('name'), invite: val('code') } }); await home();
+  }));
+}
+async function home() {
+  const { data: { session } } = await db.auth.getSession();
+  if (!session) return login();
+  try { o = await run('finance_overview'); } catch (e) { view.innerHTML = ''; view.append(btn('Log out', logout)); throw e; }
+  render();
+}
+function receipt(p) {
+  view.innerHTML = `<section><h2>${h(o.institution.name)}</h2><p><b>Receipt No. ${p.receipt_no}</b></p><p>Received from: ${h(p.name)} (${h(p.student_id)})<br>Amount: ${K(p.amount)}<br>Method: ${h(p.method)}<br>Reference: ${h(p.reference || '-')}<br>Date: ${when(p.at)}<br>For: Tuition fees</p></section>`;
+  view.append(btn('Print or save as PDF', () => print()), btn('Back', render));
+}
+function render() {
+  const nav = document.querySelector('nav'); nav.hidden = false; nav.innerHTML = '';
+  for (const t of ['Payments', 'Students', 'Settings']) { const b = btn(t, () => { tab = t; render(); }); b.className = t === tab ? 'on' : ''; nav.append(b); }
+  view.innerHTML = ''; ({ Payments: payments, Students: students, Settings: settings })[tab]();
+}
+function payments() {
+  if (!o.payments.length) add('No payments yet.');
+  for (const p of o.payments) {
+    const s = add(`<span class="pill ${p.status === 'approved' ? 'good' : p.status === 'waiting' ? 'due' : 'bad'}">${p.status}</span><b>${h(p.name)}</b> ${h(p.student_id)}<br>${K(p.amount)}, ${h(p.method)}, ${h(p.reference || '-')}<br>${when(p.at)} ${h(p.note || '')}` +
+      (p.slip?.startsWith('data:image/') ? `<details><summary>Deposit slip</summary><img src="${h(p.slip)}" alt="Slip" style="width:100%"></details>` : ''));
+    if (p.status === 'waiting') {
+      s.insertAdjacentHTML('beforeend', '<input placeholder="Reason, if rejecting" aria-label="Reason">');
+      s.append(btn('Approve: money is in our account', async () => { if (confirm('Have you checked the statement?')) await act('finance_decide', { p_id: p.id, p_ok: true, p_note: null })(); }),
+        btn('Reject', () => act('finance_decide', { p_id: p.id, p_ok: false, p_note: s.querySelector('input').value })()));
+    }
+    if (p.status === 'approved') s.append(btn('Open receipt', () => receipt(p)), btn('Reverse', async () => { const r = prompt('Reason for reversing this receipt'); if (r) await act('finance_reverse', { p_id: p.id, p_reason: r })(); }));
+  }
+}
+function students() {
+  add('<b>Same fee for every student</b><input id="allfee" type="number" min="0" placeholder="Fee in kwacha" aria-label="Fee">', btn('Apply to all students', async () => { if (val('allfee') && confirm('Set this fee for all students?')) await act('finance_set_fee', { p_student: null, p_fee: +val('allfee'), p_bursary: 0 })(); }));
+  add('<input id="find" placeholder="Search name or ID" aria-label="Search">');
+  const box = el('div', ''); view.append(box);
+  const show = () => {
+    box.innerHTML = '';
+    for (const s of o.students.filter(s => `${s.name} ${s.student_id}`.toLowerCase().includes(val('find').toLowerCase())).slice(0, 50)) {
+      const c = el('section', `<details><summary><b>${h(s.name)}</b> ${h(s.student_id)}: ${s.pct}% of ${K(s.fee)}</summary>
+        <label>Fee<input data-f type="number" value="${s.fee}"></label><label>Bursary<input data-b type="number" value="${s.bursary}"></label>
+        <label>Payment received (cash or bank)<input data-a type="number"></label><select data-m><option value="cash">Cash</option><option value="bank">Bank</option><option value="mobile">Mobile money</option></select><input data-r placeholder="Reference" aria-label="Reference">
+        <label>Allow despite balance, until<input data-u type="date" value="${s.allow_until || ''}"></label><input data-why placeholder="Reason for allowing" aria-label="Reason"></details>`);
+      const v = k => c.querySelector(`[data-${k}]`).value;
+      c.firstChild.append(btn('Save fee and bursary', () => act('finance_set_fee', { p_student: s.id, p_fee: +v('f'), p_bursary: +v('b') })()),
+        btn('Record payment and issue receipt', () => act('finance_record', { p_student: s.id, p_amount: +v('a'), p_method: v('m'), p_reference: v('r') }, 'Receipt issued. See Payments.')()),
+        btn('Allow this student', () => act('finance_allow', { p_student: s.id, p_until: v('u') || null, p_reason: v('why') })()));
+      box.append(c);
+    }
+    if (!box.children.length) box.innerHTML = '<p>No students found.</p>';
+  };
+  document.getElementById('find').oninput = show; show();
+}
+function settings() {
+  const i = o.institution, f = (id, label, v) => `<label>${label}<input id="${id}" type="number" min="0" max="100" value="${v ?? ''}"></label>`;
+  add(`<b>Percentage of fees needed</b><br>Leave empty for no block.${f('w', 'Tests and assignments', i.work)}${f('m', 'Mid-term exams', i.mid)}${f('fn', 'Final exams', i.final)}`,
+    btn('Save levels', () => act('finance_levels', { p_work: val('w') || null, p_mid: val('m') || null, p_final: val('fn') || null })()));
+  view.append(btn('Log out', logout));
+}
+home().catch(e => { msg.textContent = e.message; });
+</script></body></html>
